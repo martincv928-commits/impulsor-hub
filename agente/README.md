@@ -56,6 +56,8 @@ Configuración → **Datos**. Todas son de **sólo lectura** y comparten la mism
 - Código: `_shared/mapping.ts` (normalización estricta), `generic.ts`, `files.ts`, `source.ts` (fábrica por tipo). Migración `0006_sources.sql` (tabla `erp_sources`; la anterior `erp_connections` se conserva sin uso).
 - Para agregar un ERP nativo: una clase que implemente `ErpConnector` y un caso en `source.ts` + el tipo en `erp_sources.type`.
 
+**Archivos de ejemplo** (datos ficticios, validados por las pruebas) en `ejemplos/`: ventas, cuentas por cobrar e inventario. Úsalos en Configuración → Datos → Archivos para probar sin conectar un ERP.
+
 ## Modelo de IA y topes de uso por empresa
 - Modelo por defecto: `claude-haiku-5-5` (`DEFAULT_MODEL` en `_shared/llm.ts`); se cambia sin código con el secreto `ANTHROPIC_MODEL`.
 - Cada llamada al modelo se registra en `usage_events` (tokens de entrada/salida, modo, canal, modelo). Se mide en **tokens, no en dinero**: el precio lo define el proveedor.
