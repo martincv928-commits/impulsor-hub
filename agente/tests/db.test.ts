@@ -270,3 +270,23 @@ describe('clave de IA propia por empresa (BD)', () => {
     expect(await as(db, u.admA, "select key_hint from tenant_llm_public('" + tB + "')")).toHaveLength(0);
   });
 });
+
+describe('catálogo de fuente universal (BD)', () => {
+  it('sólo el admin de la empresa lee y edita nombre/descripcion/habilitado; nadie más ni otras columnas', async () => {
+    await asRole(db, 'service_role', "insert into source_catalog(tenant_id,collection,label,field_info) values ($1,'ventas_hist','ventas','[]'), ($2,'otra','otra','[]')", [tA, tB]);
+    expect((await as(db, u.admA, 'select collection from source_catalog')).map((r: any) => r.collection)).toEqual(['ventas_hist']);
+    expect(await as(db, u.gerA, 'select collection from source_catalog')).toHaveLength(0);
+    await as(db, u.admA, "update source_catalog set description = 'Ventas facturadas', enabled = false where collection = 'ventas_hist'");
+    expect((await asRole(db, 'service_role', "select description, enabled from source_catalog where collection = 'ventas_hist'"))[0]).toMatchObject({ description: 'Ventas facturadas', enabled: false });
+    await expect(as(db, u.admA, "update source_catalog set field_info = '[1]' where collection = 'ventas_hist'")).rejects.toThrow();
+    await expect(as(db, u.admA, "insert into source_catalog(tenant_id,collection,label) values ('" + tA + "','x','x')")).rejects.toThrow();
+    await expect(asRole(db, 'anon', 'select * from source_catalog')).rejects.toThrow();
+    await asRole(db, 'service_role', "update source_catalog set description = 'otra' where collection = 'otra'");
+    await as(db, u.admA, "update source_catalog set description = 'hackeo' where collection = 'otra'"); // no afecta filas de otra empresa (RLS)
+    expect((await asRole(db, 'service_role', "select description from source_catalog where collection = 'otra'"))[0].description).toBe('otra');
+  });
+  it('erp_sources acepta el tipo "universal"', async () => {
+    await asRole(db, 'service_role', "insert into erp_sources(tenant_id,type,config) values ($1,'universal','{\"recipe\":\"ventrolia\"}') on conflict (tenant_id) do update set type = excluded.type, config = excluded.config", [tB]);
+    await expect(asRole(db, 'service_role', "update erp_sources set type = 'otro' where tenant_id = $1", [tB])).rejects.toThrow();
+  });
+});

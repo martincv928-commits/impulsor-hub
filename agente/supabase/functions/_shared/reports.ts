@@ -5,7 +5,7 @@ import type { CarteraResult, InventarioResult, VentasResult } from './erp.ts';
 
 export type ReportKind = 'ventas' | 'cuentas_por_cobrar' | 'cuentas_por_pagar' | 'inventario';
 export interface Attachment { filename: string; mime: string; base64: string }
-interface Table { title: string; columns: string[]; rows: string[][]; summary: string[]; notes: string[]; source: string }
+export interface Table { title: string; columns: string[]; rows: string[][]; summary: string[]; notes: string[]; source: string }
 
 const TITLES: Record<ReportKind, string> = { ventas: 'Reporte de ventas', cuentas_por_cobrar: 'Cuentas por cobrar', cuentas_por_pagar: 'Cuentas por pagar', inventario: 'Inventario' };
 
@@ -45,8 +45,13 @@ const thousands = (v: string) => (/^-?\d+(\.\d+)?$/.test(v) ? v.replace(/^(-?\d+
 const thousandsInText = (s: string) => s.replace(/-?\d{4,}\.\d{2}/g, (m) => thousands(m));
 
 export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: unknown, meta: { company: string; periodo: string }, now = new Date()): Promise<Attachment> {
-  const t = toTable(kind, data); const ts = now.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const base = `${kind}_${slug(meta.company)}_${now.toISOString().slice(0, 10)}`;
+  return renderTable(toTable(kind, data), fmt, meta, now, kind);
+}
+
+/** Reporte de cualquier tabla (columnas y filas ya calculadas). `numeric`: columnas que se alinean a la derecha; `money`: las que llevan separador de miles. */
+export async function renderTable(t: Table, fmt: 'pdf' | 'xlsx', meta: { company: string; periodo: string }, now = new Date(), nameBase = 'reporte', opts: { numeric?: Set<string>; money?: Set<string> } = {}): Promise<Attachment> {
+  const NUMS = opts.numeric ?? NUM_COLS, MONEY = opts.money ?? MONEY_COLS; const ts = now.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const base = `${nameBase}_${slug(meta.company)}_${now.toISOString().slice(0, 10)}`;
   const head = trace(meta.company, meta.periodo, ts, t.source);
   if (fmt === 'xlsx') {
     const wb = new ExcelJS.Workbook(); wb.creator = 'Mirador'; wb.created = now;
@@ -58,16 +63,16 @@ export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: u
     for (let c = 1; c <= ncol; c++) {
       ws.getCell(1, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + NOCHE } };
       const hc = h.getCell(c); hc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + AZUL } };
-      hc.alignment = { horizontal: NUM_COLS.has(t.columns[c - 1]) ? 'right' : 'left', vertical: 'middle' };
+      hc.alignment = { horizontal: NUMS.has(t.columns[c - 1]) ? 'right' : 'left', vertical: 'middle' };
     }
-    const numCols = new Set(t.columns.map((c, i) => (NUM_COLS.has(c) ? i : -1)).filter((i) => i >= 0));
+    const numCols = new Set(t.columns.map((c, i) => (NUMS.has(c) ? i : -1)).filter((i) => i >= 0));
     t.rows.forEach((r, ri) => {
       const row = ws.addRow(r.map((v, i) => (numCols.has(i) && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : v)));
       row.eachCell({ includeEmpty: true }, (cell, c) => {
         if (c > ncol) return;
         if (ri % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + ZEBRA } };
         const col = t.columns[c - 1];
-        if (numCols.has(c - 1)) { cell.alignment = { horizontal: 'right' }; cell.numFmt = col === 'Días vencido' ? '0' : '#,##0.00'; }
+        if (numCols.has(c - 1)) { cell.alignment = { horizontal: 'right' }; cell.numFmt = col === 'Días vencido' || t.rows.every((rr) => /^-?\d+$/.test(rr[c - 1] ?? '')) ? '#,##0' : '#,##0.00'; }
       });
     });
     ws.addRow([]);
@@ -88,7 +93,7 @@ export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: u
   const wd = (s: string, f = font, size = 8.5) => f.widthOfTextAtSize(latin1(s), size);
   const fit = (s: string, max: number, f = font, size = 8.5) => { let x = latin1(s); if (wd(x, f, size) <= max) return x; while (x.length > 1 && wd(x + '…', f, size) > max) x = x.slice(0, -1); return x + '…'; };
   // Anchos por contenido, ajustados al ancho útil de la página.
-  const raw = t.columns.map((c, i) => Math.min(150, Math.max(wd(c, bold, 8) + 14, ...t.rows.slice(0, 200).map((r) => wd(MONEY_COLS.has(c) ? thousands(r[i] ?? '') : (r[i] ?? '')) + 14), 44)));
+  const raw = t.columns.map((c, i) => Math.min(150, Math.max(wd(c, bold, 8) + 14, ...t.rows.slice(0, 200).map((r) => wd(MONEY.has(c) ? thousands(r[i] ?? '') : (r[i] ?? '')) + 14), 44)));
   const k = TW / raw.reduce((a, b) => a + b, 0); const cw = raw.map((w) => w * k);
   const colX = cw.map((_, i) => M + cw.slice(0, i).reduce((a, b) => a + b, 0));
   let page = pdf.addPage([W, H]); let y = H - M;
@@ -112,7 +117,7 @@ export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: u
   const tableHeader = () => {
     page.drawRectangle({ x: M, y: y - 4, width: TW, height: rowH + 1, color: hex(NIEBLA) });
     page.drawRectangle({ x: M, y: y - 4, width: TW, height: 1.2, color: hex(NOCHE) });
-    t.columns.forEach((c, i) => { const right = NUM_COLS.has(c); text(c, right ? colX[i] + cw[i] - 6 - wd(c, bold, 8) : colX[i] + 6, y, bold, 8, hex(NOCHE)); });
+    t.columns.forEach((c, i) => { const right = NUMS.has(c); text(c, right ? colX[i] + cw[i] - 6 - wd(c, bold, 8) : colX[i] + 6, y, bold, 8, hex(NOCHE)); });
     y -= rowH + 1;
   };
   const newPage = () => { page = pdf.addPage([W, H]); y = H - band(false) - 24; tableHeader(); };
@@ -126,8 +131,8 @@ export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: u
     if (y < M + FOOT + 20) newPage();
     if (ri % 2 === 1) page.drawRectangle({ x: M, y: y - 4, width: TW, height: rowH, color: hex(ZEBRA) });
     r.forEach((v, i) => {
-      const c = t.columns[i]; const s = fit(MONEY_COLS.has(c) ? thousands(v) : v, cw[i] - 12);
-      text(s, NUM_COLS.has(c) ? colX[i] + cw[i] - 6 - wd(s) : colX[i] + 6, y);
+      const c = t.columns[i]; const s = fit(MONEY.has(c) ? thousands(v) : v, cw[i] - 12);
+      text(s, NUMS.has(c) ? colX[i] + cw[i] - 6 - wd(s) : colX[i] + 6, y);
     });
     y -= rowH;
   });

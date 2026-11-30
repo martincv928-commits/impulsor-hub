@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import { api, supabase } from './supabase';
 import { DATASETS, DATASET_KEYS, type DatasetKey } from '../supabase/functions/_shared/mapping';
 
-type SrcType = 'odoo' | 'generic_rest' | 'files';
+type SrcType = 'odoo' | 'ventrolia' | 'generic_rest' | 'files';
+/** Clave que ve la pantalla: las fuentes universales se identifican por su receta (p. ej. ventrolia). */
+const keyOf = (r: any): string | undefined => (r ? (r.type === 'universal' ? r.config?.recipe ?? 'universal' : r.type) : undefined);
 const TYPES: [SrcType, string, string][] = [
   ['odoo', 'Odoo', 'Conexión directa a tu Odoo.'],
+  ['ventrolia', 'Ventrolia', 'Con código de empresa, usuario y contraseña. Mirador ve todos tus datos y arma los reportes que pidas.'],
   ['generic_rest', 'API de mi sistema', 'Cualquier sistema con API REST. Sólo lectura.'],
   ['files', 'Archivos Excel / CSV', 'Cargas reportes exportados de tu sistema.'],
 ];
-const LABEL: Record<string, string> = { odoo: 'Odoo', generic_rest: 'API de mi sistema', files: 'Archivos' };
+const LABEL: Record<string, string> = { odoo: 'Odoo', ventrolia: 'Ventrolia', generic_rest: 'API de mi sistema', files: 'Archivos' };
 /** Pide confirmación si guardar va a reemplazar una fuente distinta ya conectada (se pierde su configuración y llave). */
 const okReplace = (current: string | undefined, next: SrcType) => !current || current === next || confirm(`Esto reemplaza tu fuente actual (${LABEL[current] ?? current}) por ${LABEL[next]}. Se borra su configuración y su llave. ¿Continuar?`);
 const useMsg = () => { const [m, set] = useState(''); return [m, (x: string) => { set(x); setTimeout(() => set(''), 9000); }] as const; };
@@ -16,24 +19,25 @@ const useMsg = () => { const [m, set] = useState(''); return [m, (x: string) => 
 export default function Datos({ t }: { t: string }) {
   const [src, setSrc] = useState<any | null | undefined>(undefined);
   const [type, setType] = useState<SrcType>('odoo');
-  const load = () => supabase.rpc('erp_source_public', { p_tenant: t }).then(({ data }) => { const r = data?.[0] ?? null; setSrc(r); if (r) setType(r.type); });
+  const load = () => supabase.rpc('erp_source_public', { p_tenant: t }).then(({ data }) => { const r = data?.[0] ?? null; setSrc(r); if (r) setType(keyOf(r) as SrcType); });
   useEffect(() => { load(); }, [t]);
   if (src === undefined) return null;
-  const same = src?.type === type ? src : null;
+  const cur = keyOf(src); const same = cur === type ? src : null;
   return (<>
     <section className="card"><h2>Fuente de datos</h2>
       <p className="muted">Elige de dónde lee Mirador la información de tu negocio. <strong>Sólo lee: nunca modifica nada.</strong> Cada empresa usa una fuente.</p>
       <div className="choices" role="radiogroup" aria-label="Tipo de fuente">
         {TYPES.map(([k, name, desc]) => (
           <button key={k} type="button" role="radio" aria-checked={type === k} className={'choice' + (type === k ? ' on' : '')} onClick={() => setType(k)}>
-            <strong>{name}</strong><span>{desc}</span>{src?.type === k && <em className={'pill ' + src.status}>{src.status === 'ok' ? 'conectada' : src.status === 'error' ? 'con error' : 'sin probar'}</em>}
+            <strong>{name}</strong><span>{desc}</span>{cur === k && <em className={'pill ' + src.status}>{src.status === 'ok' ? 'conectada' : src.status === 'error' ? 'con error' : 'sin probar'}</em>}
           </button>))}
       </div>
-      {src && src.status === 'error' && src.last_error && src.type === type && <p className="note" role="alert">{src.last_error}</p>}
+      {src && src.status === 'error' && src.last_error && cur === type && <p className="note" role="alert">{src.last_error}</p>}
     </section>
-    {type === 'odoo' && <OdooForm t={t} src={same} current={src?.type} onSaved={load} />}
-    {type === 'generic_rest' && <GenericForm t={t} src={same} current={src?.type} onSaved={load} />}
-    {type === 'files' && <FilesPanel t={t} active={src?.type === 'files'} current={src?.type} onSaved={load} />}
+    {type === 'odoo' && <OdooForm t={t} src={same} current={cur} onSaved={load} />}
+    {type === 'generic_rest' && <GenericForm t={t} src={same} current={cur} onSaved={load} />}
+    {type === 'ventrolia' && <UniversalForm t={t} recipe="ventrolia" name="Ventrolia" src={same} current={cur} onSaved={load} />}
+    {type === 'files' && <FilesPanel t={t} active={src?.type === 'files'} current={cur} onSaved={load} />}
   </>);
 }
 
@@ -213,4 +217,58 @@ function FilesPanel({ t, active, current, onSaved }: { t: string; active: boolea
       <div className="actions"><button onClick={commit} disabled={flow.busy}>{flow.busy ? 'Validando y cargando…' : 'Validar y cargar'}</button><button className="ghost" onClick={() => setFlow(null)} disabled={flow.busy}>Cancelar</button></div>
     </section>}
   </>);
+}
+
+// ───────── Sistemas conectados por receta (Ventrolia y los que se agreguen) ─────────
+const RECIPE_FIELDS: Record<string, { clave: string; etiqueta: string; secreto?: boolean; ayuda?: string }[]> = {
+  ventrolia: [
+    { clave: 'codigo', etiqueta: 'Código de empresa' },
+    { clave: 'usuario', etiqueta: 'Usuario', ayuda: 'Recomendado: crea en Ventrolia un usuario sólo para Mirador, con el rol más bajo y SIN verificación en dos pasos.' },
+    { clave: 'password', etiqueta: 'Contraseña', secreto: true },
+  ],
+};
+function UniversalForm({ t, recipe, name, src, current, onSaved }: { t: string; recipe: string; name: string; src: any; current?: string; onSaved: () => void }) {
+  const fields = RECIPE_FIELDS[recipe] ?? [];
+  const [f, setF] = useState<Record<string, string>>({});
+  const [msg, say] = useMsg(); const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<{ nombre: string; etiqueta: string; filas: number }[] | null>(null);
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); if (!okReplace(current, recipe as SrcType)) return; setBusy(true); say('Conectando y revisando tus datos… (puede tardar un momento)');
+    try {
+      const r = await api<{ ok: boolean; detail: string; colecciones?: { nombre: string; etiqueta: string; filas: number }[] }>({ action: 'source_save', tenant_id: t, type: 'universal', recipe, credentials: f });
+      say((r.ok ? '✔ ' : '✖ ') + r.detail); setFound(r.ok ? r.colecciones ?? [] : null); setF({ ...f, password: '' }); onSaved();
+    } catch (err) { say((err as Error).message); } setBusy(false);
+  }
+  async function rescan() { setBusy(true); say('Volviendo a revisar…'); try { const r = await api<{ ok: boolean; detail: string; colecciones?: any[] }>({ action: 'erp_test', tenant_id: t }); say((r.ok ? '✔ ' : '✖ ') + r.detail); setFound(r.ok ? r.colecciones ?? [] : null); onSaved(); } catch (err) { say((err as Error).message); } setBusy(false); }
+  return (<>
+    <section className="card"><h2>{name} · sólo lectura</h2>
+      <p className="muted">Mirador entra como un usuario de tu empresa, lee tus datos y te prepara reportes de lo que le pidas. <strong>Nunca modifica nada.</strong> La contraseña se guarda cifrada en el servidor y no se vuelve a mostrar.</p>
+      <form onSubmit={save}>
+        {fields.map((x) => (<label key={x.clave}>{x.etiqueta}{x.ayuda && <small>{x.ayuda}</small>}
+          <input type={x.secreto ? 'password' : 'text'} value={f[x.clave] ?? ''} onChange={(e) => setF({ ...f, [x.clave]: e.target.value })} required autoComplete="off" /></label>))}
+        <button disabled={busy}>{src ? 'Guardar y volver a revisar' : 'Conectar y revisar mis datos'}</button>{msg && <p className="note" role="status">{msg}</p>}
+      </form>
+      {found && !!found.length && <p className="muted">Encontré: {found.slice(0, 12).map((c) => c.etiqueta).join(', ')}{found.length > 12 ? ` y ${found.length - 12} más` : ''}.</p>}
+    </section>
+    {src && <Catalogo t={t} rescan={rescan} busy={busy} />}
+  </>);
+}
+/** Qué colecciones ve Mirador: se puede ocultar una o corregir su descripción (también se corrige hablando con el asistente). */
+function Catalogo({ t, rescan, busy }: { t: string; rescan: () => void; busy: boolean }) {
+  const [rows, setRows] = useState<{ collection: string; label: string; description: string; enabled: boolean; row_count: number }[] | null>(null);
+  const [msg, say] = useMsg();
+  const load = () => supabase.from('source_catalog').select('collection,label,description,enabled,row_count').eq('tenant_id', t).order('collection').then(({ data }) => setRows((data as any) ?? []));
+  useEffect(() => { load(); }, [t, busy]);
+  async function upd(collection: string, body: Record<string, unknown>) { try { await api({ action: 'catalog_update', tenant_id: t, collection, ...body }); load(); } catch (e) { say((e as Error).message); } }
+  if (!rows) return null;
+  return (<section className="card"><h2>Lo que ve Mirador</h2>
+    <p className="muted">Ya quedó listo: no tienes que cargar nada. Si quieres, oculta lo que no debe consultar. Si una descripción está mal, también puedes decírselo en el chat (“la colección X son las órdenes de compra”).</p>
+    <div className="actions"><button type="button" className="ghost small" onClick={rescan} disabled={busy}>Volver a revisar</button></div>
+    {!rows.length && <p className="muted">Aún no hay colecciones. Conecta y revisa tus datos.</p>}
+    {rows.map((r) => (<div key={r.collection} className="dsrow" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+      <label className="row"><input type="checkbox" checked={r.enabled} onChange={(e) => upd(r.collection, { enabled: e.target.checked })} /> <strong>{r.label}</strong> <small>{r.row_count >= 25 ? '25+' : r.row_count} registros</small></label>
+      <input defaultValue={r.description} placeholder="Descripción (opcional)" maxLength={300} onBlur={(e) => { if (e.target.value !== r.description) upd(r.collection, { description: e.target.value }); }} />
+    </div>))}
+    {msg && <p className="note" role="alert">{msg}</p>}
+  </section>);
 }

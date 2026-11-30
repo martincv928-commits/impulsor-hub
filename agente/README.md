@@ -58,6 +58,9 @@ Configuración → **Datos**. Todas son de **sólo lectura** y comparten la mism
 
 **Archivos de ejemplo** (datos ficticios, validados por las pruebas) en `ejemplos/`: ventas, cuentas por cobrar e inventario. Úsalos en Configuración → Datos → Archivos para probar sin conectar un ERP.
 
+## Fuente universal (cualquier sistema por receta)
+Un solo motor (`supabase/functions/_shared/universal/`) lee **colecciones** de cualquier sistema, siempre en solo lectura: filtra, une, agrupa y suma con Decimal (las cifras las calcula el código, no el modelo) y genera reportes PDF/Excel de lo que se pida. Cada sistema se conecta con una **receta** declarativa (`recetas.ts`; validada por `validarReceta`: https, sin localhost, sin cabecera Authorization, rutas relativas, variables definidas). Incluida: **Ventrolia** (tabla `vt_datos`; la empresa da código, usuario y contraseña de un usuario de solo lectura). Mirador escanea las colecciones y campos solo (no hay que cargar tablas), oculta campos sensibles (contraseñas, tokens, llaves) y el administrador puede ocultar colecciones o corregir descripciones (también por chat). Herramientas del agente: `datos_disponibles`, `consultar_datos`, `reporte_personalizado`, `anotar_coleccion` (nunca en modo Cliente). Probado contra un Ventrolia SIMULADO; sin probar con datos reales.
+
 ## Modelo de IA y topes de uso por empresa
 - Modelo por defecto: `claude-haiku-5-5` (`DEFAULT_MODEL` en `_shared/llm.ts`); se cambia sin código con el secreto `ANTHROPIC_MODEL`.
 - Cada llamada al modelo se registra en `usage_events` (tokens de entrada/salida, modo, canal, modelo). Se mide en **tokens, no en dinero**: el precio lo define el proveedor.
