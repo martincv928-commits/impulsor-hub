@@ -85,7 +85,7 @@ function Sitio({ t }: { t: string }) {
     if (list.some((o) => !/^https:\/\/[^/]+$/.test(o))) return say('Cada dominio debe ser como https://www.miempresa.mx (sin ruta)');
     const { error } = await supabase.from('channels').update({ allowed_origins: list, enabled: ch.enabled }).eq('id', ch.id); say(error ? error.message : 'Guardado');
   }
-  const snippet = `<script src="${API_URL}/widget.js" data-token="${ch.public_token}"></script>`;
+  const snippet = `<script src="${API_URL}/widget.js" data-token="${ch.public_token}" data-color="#0B1F33" data-title="Asistente"></script>`;
   return (<section className="card"><h2>Chat en tu sitio web</h2>
     <label>Dominios autorizados (uno por línea)<textarea rows={3} value={origins} onChange={(e) => setOrigins(e.target.value)} placeholder="https://www.miempresa.mx" /></label>
     <label className="row"><input type="checkbox" checked={ch.enabled} onChange={(e) => setCh({ ...ch, enabled: e.target.checked })} /> Chat activo</label>
