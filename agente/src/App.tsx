@@ -19,7 +19,7 @@ export default function App() {
 }
 
 function Splash({ text = 'Cargando…' }: { text?: string }) {
-  return <div className="splash"><Logo size={72} /><p className="muted">{text}</p></div>;
+  return <div className="splash"><Logo size={88} tile={false} /><Wordmark /><p className="muted">{text}</p></div>;
 }
 
 function Login() {
@@ -34,7 +34,7 @@ function Login() {
   }
   return (
     <main className="auth">
-      <div className="brandblock"><Logo size={84} /><h1><Wordmark /></h1><p>{BRAND.tagline}</p></div>
+      <div className="brandblock"><Logo size={92} tile={false} /><h1><Wordmark /></h1><span className="by">de {BRAND.by}</span><p>{BRAND.tagline}</p></div>
       <form className="card" onSubmit={go}>
         <h2>{signup ? 'Crear cuenta' : 'Iniciar sesión'}</h2>
         <label>Correo<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
@@ -43,7 +43,7 @@ function Login() {
         <button type="button" className="link" onClick={() => { setSignup(!signup); setMsg(''); }}>{signup ? 'Ya tengo cuenta' : 'Crear una cuenta'}</button>
         {msg && <p className="note" role="alert">{msg}</p>}
       </form>
-      <p className="muted foot">{BRAND.name} de {BRAND.by} · Sólo consulta: nunca modifica tu ERP.</p>
+      <p className="muted foot">{BRAND.name}, de {BRAND.by} · Sólo consulta: nunca modifica tu ERP.</p>
     </main>
   );
 }
@@ -65,14 +65,14 @@ function Home() {
     }
   }
   useEffect(() => { load(); }, []);
-  if (err) return <div className="splash"><Logo size={56} /><p role="alert">{err}</p><button onClick={() => { setErr(''); load(); }}>Reintentar</button></div>;
+  if (err) return <div className="splash"><Logo size={64} tile={false} /><p role="alert">{err}</p><button onClick={() => { setErr(''); load(); }}>Reintentar</button></div>;
   if (!tenants) return <Splash />;
   if (!tenants.length) return <Onboarding onDone={load} />;
   const t = tenants[0];
   return (
     <div className="shell">
       <header>
-        <div className="hbrand"><Logo size={32} /><div><strong>{t.name}</strong><small><Wordmark /></small></div></div>
+        <div className="hbrand"><Logo size={36} /><div><Wordmark /><small>de {BRAND.by} · {t.name}</small></div></div>
         <nav aria-label="Secciones">
           <button className={tab === 'chat' ? 'on' : ''} onClick={() => setTab('chat')}>Asistente</button>
           {role === 'admin' && <button className={tab === 'config' ? 'on' : ''} onClick={() => setTab('config')}>Configuración</button>}
@@ -96,7 +96,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   }
   return (
     <main className="auth">
-      <div className="brandblock"><Logo size={72} /><h1>Bienvenido a <Wordmark /></h1><p>Empecemos creando tu empresa.</p></div>
+      <div className="brandblock"><Logo size={80} tile={false} /><h1><Wordmark /></h1><span className="by">de {BRAND.by}</span><p>Empecemos creando tu empresa.</p></div>
       <form className="card" onSubmit={create}>
         <label>Nombre de la empresa<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></label>
         <button disabled={busy}>{busy ? 'Creando…' : 'Crear empresa'}</button>

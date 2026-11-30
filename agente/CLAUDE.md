@@ -1,6 +1,6 @@
-# CLAUDE.md — ATALAIA (Impulsor) · carpeta `agente/`
+# CLAUDE.md — MIRADOR (Impulsor Hub) · carpeta `agente/`
 
-Producto INDEPENDIENTE (no es Hub, Handoff, FiscalBox ni Ventor). Nombre: **AtalaIA** (Atalaya → AtalaIA el 2026-11-20; el ID técnico `atalaya` se conserva) ("Tu negocio, a la vista."); sin verificar disponibilidad comercial. Identidad en `src/brand.ts` y `brand/`. ID del paquete Android (permanente): `mx.impulsor.atalaya`. Especificación: `docs/SPEC.md` (leer de ahí; no reescribirla). Guía de operación: `README.md`.
+Producto de **Impulsor Hub** (subproducto; también se puede vender suelto), distinto de Hub, Handoff, FiscalBox y Ventor: no comparte su base de datos. Nombre: **Mirador** (Atalaya → AtalaIA → Mirador el 2026-11-30; el ID técnico `atalaya` se conserva) ("Tu negocio, a la vista."); sin verificar disponibilidad comercial. Concepto visual: arco de balcón + horizonte + sol; azul noche #0B1F33 y verde azulado #14B8A6. Identidad en `src/brand.ts` y `brand/`. ID del paquete Android (permanente): `mx.impulsor.atalaya`. Especificación: `docs/SPEC.md` (leer de ahí; no reescribirla). Guía de operación: `README.md`.
 
 ## Reglas permanentes
 - Eficiencia: inspección dirigida, cambios agrupados, un build, smoke test, detenerse al cumplir aceptación. Respuestas finales BREVES; el usuario trabaja desde Android.
@@ -12,5 +12,5 @@ Producto INDEPENDIENTE (no es Hub, Handoff, FiscalBox ni Ventor). Nombre: **Atal
 - Stack: Vite + React + TS (PWA/Android), Supabase (Postgres/RLS/Edge Functions), vitest.
 
 ## Entrega
-- APK: workflow `ATALAIA APK` (push a master con cambios en `agente/`) → `https://github.com/martincv928-commits/impulsor-hub/releases/download/agente-apk-latest/atalaya.apk`. PR → `ATALAIA CI`.
+- APK: workflow `MIRADOR APK` (push a master con cambios en `agente/`) → `https://github.com/martincv928-commits/impulsor-hub/releases/download/agente-apk-latest/mirador.apk`. PR → `MIRADOR CI`.
 - Backend Supabase `agente` (ref `lsbayfiblnylafyuxbeh`): migraciones y función `api` se aplican/despliegan antes de fusionar cambios que dependan de ellas.

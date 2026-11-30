@@ -4,5 +4,5 @@ export const isOverLimit = (used: number, limit: number): boolean =>
 
 export const limitMessage = (mode: 'gerente' | 'cliente', contact: string): string =>
   mode === 'gerente'
-    ? 'Llegaste al límite mensual de uso de AtalaIA incluido en tu plan. Se renueva el día 1 de cada mes. Para ampliarlo, contacta a tu proveedor.'
+    ? 'Llegaste al límite mensual de uso de Mirador incluido en tu plan. Se renueva el día 1 de cada mes. Para ampliarlo, contacta a tu proveedor.'
     : `El asistente no está disponible por ahora.${contact ? ` Puedes contactar a la empresa: ${contact}` : ''}`;

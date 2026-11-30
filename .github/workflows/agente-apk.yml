@@ -1,5 +1,5 @@
-# ATALAIA (carpeta agente/): pruebas -> build web -> APK Android (Capacitor) en Release fijo "agente-apk-latest".
-name: ATALAIA APK
+# MIRADOR (carpeta agente/): pruebas -> build web -> APK Android (Capacitor) en Release fijo "agente-apk-latest".
+name: MIRADOR APK
 
 on:
   push:
@@ -66,26 +66,26 @@ jobs:
             [ "$i" = 3 ] && { echo "::error::Gradle falló 3 veces"; exit 1; }
             echo "Intento $i falló (¿red o Maven?). Reintentando en 30 s…"; sleep 30
           done
-          cp app/build/outputs/apk/debug/app-debug.apk ../atalaya.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../mirador.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs ../atalaya.apk | grep -E "SHA-256|Signer #1 certificate DN" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BT/apksigner" verify --print-certs ../mirador.apk | grep -E "SHA-256|Signer #1 certificate DN" | tee -a "$GITHUB_STEP_SUMMARY"
           EXP=$(keytool -exportcert -keystore ../signing/debug.keystore -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
-          GOT=$("$BT/apksigner" verify --print-certs ../atalaya.apk | grep -m1 "SHA-256 digest" | sed 's/.*: //')
+          GOT=$("$BT/apksigner" verify --print-certs ../mirador.apk | grep -m1 "SHA-256 digest" | sed 's/.*: //')
           [ "$EXP" = "$GOT" ] || { echo "::error::El APK NO está firmado con la llave fija"; exit 1; }
       - name: Verificar identidad del paquete
         working-directory: agente
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$BT/aapt2" dump badging atalaya.apk | grep -E "^package:|application-label:" | tee -a "$GITHUB_STEP_SUMMARY"
-          "$BT/aapt2" dump badging atalaya.apk | grep -q "package: name='mx.impulsor.atalaya'" || { echo "::error::ID de paquete inesperado"; exit 1; }
-          "$BT/aapt2" dump badging atalaya.apk | grep -q "application-label:'AtalaIA'" || { echo "::error::Nombre de app inesperado"; exit 1; }
+          "$BT/aapt2" dump badging mirador.apk | grep -E "^package:|application-label:" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$BT/aapt2" dump badging mirador.apk | grep -q "package: name='mx.impulsor.atalaya'" || { echo "::error::ID de paquete inesperado"; exit 1; }
+          "$BT/aapt2" dump badging mirador.apk | grep -q "application-label:'Mirador'" || { echo "::error::Nombre de app inesperado"; exit 1; }
       - name: Publicar APK (Release fijo agente-apk-latest)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete agente-apk-latest --cleanup-tag -y || true
-          gh release create agente-apk-latest atalaya.apk --target "$GITHUB_SHA" --prerelease \
-            --title "ATALAIA APK (último build, llave de pruebas fija)" \
+          gh release create agente-apk-latest mirador.apk --target "$GITHUB_SHA" --prerelease \
+            --title "MIRADOR APK (último build, llave de pruebas fija)" \
             --notes "Commit ${GITHUB_SHA::7} · versionCode $VERSION_CODE · Firma: llave de pruebas fija (se instala sobre la anterior)"
-          echo "### APK: https://github.com/${GITHUB_REPOSITORY}/releases/download/agente-apk-latest/atalaya.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "### APK: https://github.com/${GITHUB_REPOSITORY}/releases/download/agente-apk-latest/mirador.apk" >> "$GITHUB_STEP_SUMMARY"
