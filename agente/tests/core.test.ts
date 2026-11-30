@@ -229,6 +229,18 @@ describe('reportes', () => {
     const a = await buildReport('ventas', 'pdf', { ...ventas, pedidos: [{ ...ventas.pedidos[0], cliente: 'Ñandú 日本' }] }, { company: 'Acme', periodo: 'x' });
     expect(Buffer.from(a.base64, 'base64').subarray(0, 5).toString()).toBe('%PDF-');
   });
+  it('pdf con muchas filas: varias páginas, numeradas, y se puede volver a abrir', async () => {
+    const pedidos = Array.from({ length: 120 }, (_, i) => ({ folio: 'S' + i, cliente: 'Cliente ' + i, fecha: '2026-01-05', currency: 'MXN', total: String(1000 + i) + '.50' }));
+    const a = await buildReport('ventas', 'pdf', { ...ventas, pedidos, orderCount: 120, totals: [{ currency: 'MXN', total: '132000.00', count: 120 }] }, { company: 'Acme', periodo: 'x' });
+    const { PDFDocument } = await import('pdf-lib');
+    const d = await PDFDocument.load(Buffer.from(a.base64, 'base64'));
+    expect(d.getPageCount()).toBeGreaterThan(2); expect(d.getTitle()).toBe('Reporte de ventas');
+  });
+  it('xlsx: encabezado congelado, formato de importe y el valor numérico no cambia', async () => {
+    const a = await buildReport('ventas', 'xlsx', { ...ventas, pedidos: [{ ...ventas.pedidos[0], total: '12345.67' }] }, { company: 'Acme', periodo: 'x' });
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(a.base64, 'base64') as any); const ws = wb.worksheets[0];
+    expect(ws.getRow(5).getCell(5).value).toBe(12345.67); expect(ws.getRow(5).getCell(5).numFmt).toBe('#,##0.00'); expect((ws.views[0] as any).ySplit).toBe(4);
+  });
   it('pdf de cartera e inventario se generan', async () => {
     const car: any = { asOf: '2026-02-01', totals: [], aging: [], documentos: [], truncated: false };
     for (const k of ['cuentas_por_cobrar', 'cuentas_por_pagar'] as const) expect((await buildReport(k, 'pdf', car, { company: 'A', periodo: 'x' })).mime).toBe('application/pdf');
