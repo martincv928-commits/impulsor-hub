@@ -11,11 +11,14 @@ import { GenericRestConnector, validateGenericConfig } from '../_shared/generic.
 import { DATASETS, DATASET_KEYS, sanitizeMapping, type DatasetKey } from '../_shared/mapping.ts';
 import { MAX_FILE_BYTES, normalizeRows, parseDatasetFile, suggestMapping, type DatasetLoader } from '../_shared/files.ts';
 import type { ErpConnector } from '../_shared/erp.ts';
+import { RestDocSource, validarReceta, type Receta } from '../_shared/universal/profile.ts';
+import { RECETAS } from '../_shared/universal/recetas.ts';
+import type { CollectionInfo, FetchResult } from '../_shared/universal/types.ts';
 import { buildSystemPrompt, findForbidden, REFUSAL, type Settings } from '../_shared/prompt.ts';
 import { buildReport } from '../_shared/reports.ts';
 import { WIDGET_JS } from '../_shared/widget.ts';
 import { WhatsAppClient, parseWebhook, phonesMatch, splitMessage, timingSafeEqual, verifyAccess, verifySignature } from '../_shared/whatsapp.ts';
-import { toolsForMode, type Mode, type ToolCtx } from '../_shared/tools.ts';
+import { toolsForMode, type DataCtx, type Mode, type ToolCtx } from '../_shared/tools.ts';
 import { isOverLimit, limitMessage } from '../_shared/usage.ts';
 import type { Attachment } from '../_shared/reports.ts';
 
@@ -71,9 +74,45 @@ const loaderFor = (tenant: string): DatasetLoader => async (ds) => {
 
 async function connectorFor(tenant: string): Promise<ErpConnector | null> {
   const { data } = await sb.from('erp_sources').select('type, config, secret_enc').eq('tenant_id', tenant).maybeSingle();
-  if (!data) return null;
+  if (!data || data.type === 'universal') return null;
   const secret = data.secret_enc ? await decryptSecret(data.secret_enc, await encKey(), tenant) : null;
   return buildConnector({ type: data.type, config: data.config ?? {}, secret }, { loadDataset: loaderFor(tenant) });
+}
+
+// ---- Fuente universal (receta) ----
+function recetaDe(config: any): Receta {
+  if (config?.receta) return validarReceta(config.receta);
+  const r = RECETAS[String(config?.recipe ?? '')]; if (!r) throw new Error('Receta desconocida.');
+  return r;
+}
+async function universalSource(tenant: string): Promise<RestDocSource | null> {
+  const { data } = await sb.from('erp_sources').select('type, config, secret_enc').eq('tenant_id', tenant).maybeSingle();
+  if (!data || data.type !== 'universal') return null;
+  const creds = data.secret_enc ? JSON.parse(await decryptSecret(data.secret_enc, await encKey(), tenant)) : {};
+  return new RestDocSource(recetaDe(data.config), creds);
+}
+async function dataFor(tenant: string, isAdmin: boolean): Promise<DataCtx | null> {
+  const source = await universalSource(tenant); if (!source) return null;
+  const { data: rows } = await sb.from('source_catalog').select('collection, label, description, field_info, row_count').eq('tenant_id', tenant).eq('enabled', true).order('collection');
+  const catalog: CollectionInfo[] = (rows ?? []).map((r: any) => ({ name: r.collection, label: r.label, description: r.description, count: r.row_count, fields: r.field_info ?? [] }));
+  const cache = new Map<string, FetchResult>();
+  return {
+    source, catalog,
+    load: async (c) => { const hit = cache.get(c); if (hit) return hit; const r = await source.fetch(c); cache.set(c, r); return r; },
+    annotate: isAdmin ? async (c, d) => { await sb.from('source_catalog').update({ ...(d.descripcion !== undefined ? { description: d.descripcion } : {}), ...(d.etiqueta !== undefined ? { label: d.etiqueta } : {}) }).eq('tenant_id', tenant).eq('collection', c); } : null,
+  };
+}
+/** Escanea la fuente y guarda el catálogo (conserva las descripciones y nombres que el administrador ya corrigió). */
+async function escanear(tenant: string): Promise<CollectionInfo[]> {
+  const source = await universalSource(tenant); if (!source) throw new HttpError(404, 'No hay una fuente universal configurada');
+  const cols = await source.discover();
+  const { data: prev } = await sb.from('source_catalog').select('collection, label, description, enabled').eq('tenant_id', tenant);
+  const old = new Map((prev ?? []).map((p: any) => [p.collection, p]));
+  if (cols.length) {
+    const { error } = await sb.from('source_catalog').upsert(cols.map((c) => { const o: any = old.get(c.name); return { tenant_id: tenant, collection: c.name, label: o?.label || c.label, description: o?.description || c.description, enabled: o?.enabled ?? true, field_info: c.fields, row_count: c.count, scanned_at: new Date().toISOString() }; }));
+    if (error) throw new HttpError(500, 'No se pudo guardar el catálogo');
+  }
+  return cols;
 }
 
 interface Turn { tenant: string; mode: Mode; channel: 'app' | 'web' | 'whatsapp'; user: string | null; text: string; convId: string | null; reuseHours?: number }
@@ -131,7 +170,9 @@ async function converse(a: Turn) {
   } else {
     if (!ownKey && !env('ANTHROPIC_API_KEY')) { reply = 'El asistente aún no está configurado (falta la clave del modelo de IA).'; }
     else {
+  const dataCtx = mode === 'gerente' ? await dataFor(tenant, !!user && (await roleOf(tenant, user)) === 'admin') : null;
     const ctx: ToolCtx = {
+      data: dataCtx,
       erp: mode === 'gerente' || flags['catalogo_productos'] ? await connectorFor(tenant) : null,
       today, companyName: settings.company_name || 'Empresa', attachments, buildReport,
       searchKnowledge: async (q) => { const { data } = await sb.rpc('search_knowledge', { p_tenant: tenant, p_query: q, p_limit: 5 }); return (data ?? []) as { content: string }[]; },
@@ -139,7 +180,7 @@ async function converse(a: Turn) {
     try {
       const r = await runAgent({
         llm: new AnthropicClient(ownKey ?? env('ANTHROPIC_API_KEY'), model),
-        system: buildSystemPrompt(mode, settings, today), history, userText: text, tools: toolsForMode(mode, flags), ctx,
+        system: buildSystemPrompt(mode, settings, today, { universal: !!dataCtx }), history, userText: text, tools: toolsForMode(mode, flags).filter((t) => (dataCtx ? t.needs !== 'erp' : t.needs !== 'data')), ctx,
       });
       reply = r.text || 'No tengo una respuesta para eso.'; traces = r.traces; usageRec = r.usage;
     } catch (e) {
@@ -226,6 +267,20 @@ async function handleWhatsApp(m: { wamid: string; from: string; phoneNumberId: s
 }
 
 async function erpTest(tenant: string, actor: string) {
+  const uni = await universalSource(tenant).catch(() => null);
+  if (uni) {
+    try {
+      await uni.ping(); const cols = await escanear(tenant);
+      await sb.from('erp_sources').update({ status: 'ok', last_checked_at: new Date().toISOString(), last_error: null }).eq('tenant_id', tenant);
+      await audit(tenant, actor, 'erp_test', { ok: true, colecciones: cols.length });
+      return { ok: true, detail: cols.length ? `Conectado. Encontré ${cols.length} colecciones con datos.` : 'Conectado, pero no encontré colecciones con datos.', colecciones: cols.map((c) => ({ nombre: c.name, etiqueta: c.label, filas: c.count })) };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Error';
+      await sb.from('erp_sources').update({ status: 'error', last_checked_at: new Date().toISOString(), last_error: msg.slice(0, 300) }).eq('tenant_id', tenant);
+      await audit(tenant, actor, 'erp_test', { ok: false });
+      return { ok: false, detail: msg };
+    }
+  }
   const c = await connectorFor(tenant);
   if (!c) throw new HttpError(404, 'No hay ERP configurado');
   try {
@@ -285,6 +340,13 @@ async function route(req: Request, origin: string | null) {
           secret_enc = fresh ? await encryptSecret(fresh, await encKey(), tenant) : cur?.type === 'generic_rest' ? cur.secret_enc : null;
           if (!secret_enc) throw new HttpError(400, 'Falta la llave, token o contraseña de la API');
         }
+      } else if (type === 'universal') {
+        let receta: Receta; const custom = body.receta;
+        try { receta = custom ? validarReceta(custom) : (RECETAS[String(body.recipe ?? '')] ?? (() => { throw new Error('Elige un sistema de la lista.'); })()); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'Receta inválida'); }
+        const creds: Record<string, string> = {};
+        for (const c of receta.credenciales) { const v = body.credentials?.[c.clave]; if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `Falta: ${c.etiqueta}`); creds[c.clave] = v.trim().slice(0, 300); }
+        config = custom ? { receta } : { recipe: receta.id };
+        secret_enc = await encryptSecret(JSON.stringify(creds), await encKey(), tenant);
       }
       const { error } = await sb.from('erp_sources').upsert({ tenant_id: tenant, type, config, secret_enc, status: 'sin_probar', last_error: null, last_checked_at: null, updated_at: new Date().toISOString() });
       if (error) throw new HttpError(500, 'No se pudo guardar');
@@ -367,6 +429,19 @@ async function route(req: Request, origin: string | null) {
       const { tenant, user } = await requireAdmin(req, body.tenant_id);
       await sb.from('tenant_llm').delete().eq('tenant_id', tenant);
       await audit(tenant, user, 'llm_key_removed', {});
+      return { ok: true };
+    }
+    case 'catalog_update': {
+      const { tenant, user } = await requireAdmin(req, body.tenant_id);
+      const col = String(body.collection ?? ''); if (!/^[A-Za-z0-9_]{1,64}$/.test(col)) throw new HttpError(400, 'Colección inválida');
+      const upd: Record<string, unknown> = {};
+      if (typeof body.enabled === 'boolean') upd.enabled = body.enabled;
+      if (typeof body.description === 'string') upd.description = body.description.slice(0, 300);
+      if (typeof body.label === 'string' && body.label.trim()) upd.label = body.label.trim().slice(0, 80);
+      if (!Object.keys(upd).length) throw new HttpError(400, 'Nada que cambiar');
+      const { error } = await sb.from('source_catalog').update(upd).eq('tenant_id', tenant).eq('collection', col);
+      if (error) throw new HttpError(500, 'No se pudo guardar');
+      await audit(tenant, user, 'catalog_updated', { collection: col });
       return { ok: true };
     }
     case 'erp_test': { const { tenant, user } = await requireAdmin(req, body.tenant_id); return erpTest(tenant, user); }
