@@ -22,7 +22,7 @@ export default function Datos({ t }: { t: string }) {
   const same = src?.type === type ? src : null;
   return (<>
     <section className="card"><h2>Fuente de datos</h2>
-      <p className="muted">Elige de dónde lee AtalaIA la información de tu negocio. <strong>Sólo lee: nunca modifica nada.</strong> Cada empresa usa una fuente.</p>
+      <p className="muted">Elige de dónde lee Mirador la información de tu negocio. <strong>Sólo lee: nunca modifica nada.</strong> Cada empresa usa una fuente.</p>
       <div className="choices" role="radiogroup" aria-label="Tipo de fuente">
         {TYPES.map(([k, name, desc]) => (
           <button key={k} type="button" role="radio" aria-checked={type === k} className={'choice' + (type === k ? ' on' : '')} onClick={() => setType(k)}>
@@ -113,7 +113,7 @@ function GenericForm({ t, src, current, onSaved }: { t: string; src: any; curren
     catch (err) { setPrev((p) => ({ ...p, [ds]: { ok: false, detail: (err as Error).message } })); }
   }
   return (<section className="card"><h2>API de mi sistema · sólo lectura</h2>
-    <p className="muted">AtalaIA hará únicamente consultas de lectura (GET) a la API de tu sistema. Indica dónde está cada dato y pruébalo antes de guardar: ves cómo se leerían los primeros registros.</p>
+    <p className="muted">Mirador hará únicamente consultas de lectura (GET) a la API de tu sistema. Indica dónde está cada dato y pruébalo antes de guardar: ves cómo se leerían los primeros registros.</p>
     <form onSubmit={save}>
       <label>Dirección base de la API<input value={s.base_url} onChange={(e) => set({ base_url: e.target.value })} placeholder="https://api.miempresa.mx/v1" required /></label>
       <label>Autenticación<select value={s.auth_type} onChange={(e) => set({ auth_type: e.target.value })}>
@@ -187,7 +187,7 @@ function FilesPanel({ t, active, current, onSaved }: { t: string; active: boolea
   async function remove(ds: DatasetKey) { try { await api({ action: 'dataset_remove', tenant_id: t, dataset: ds }); loadV(); onSaved(); } catch (e) { say((e as Error).message); } }
 
   if (!active) return (<section className="card"><h2>Archivos Excel / CSV</h2>
-    <p className="muted">Exporta reportes de tu sistema (ventas, cobranza, inventario…) a Excel o CSV y cárgalos aquí. AtalaIA los valida fila por fila y responde con esos datos, indicando siempre la fecha de carga.</p>
+    <p className="muted">Exporta reportes de tu sistema (ventas, cobranza, inventario…) a Excel o CSV y cárgalos aquí. Mirador los valida fila por fila y responde con esos datos, indicando siempre la fecha de carga.</p>
     <button onClick={enable}>Usar archivos como fuente de datos</button>{msg && <p className="note">{msg}</p>}</section>);
   return (<>
     <section className="card"><h2>Archivos cargados</h2>

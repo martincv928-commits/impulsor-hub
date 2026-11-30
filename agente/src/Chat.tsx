@@ -40,7 +40,7 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
         {!msgs.length && (
           <div className="empty">
             <h2>¿Qué quieres saber de tu negocio?</h2>
-            <p className="muted">Consulto tu ERP en tiempo real. Sólo leo datos; no modifico nada.</p>
+            <p className="muted">Veo tu negocio desde tu ERP, tu API o tus archivos y te respondo con cifras reales, citando la fuente. Sólo leo; nunca modifico nada.</p>
             {isAdmin && erpOk === false && <button className="warn" onClick={goConfig}>Aún no conectas tus datos · Conectar ahora</button>}
             <div className="chips">{ideas.map((i) => <button key={i} onClick={(e) => send(e, i)}>{i}</button>)}</div>
           </div>
