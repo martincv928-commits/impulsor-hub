@@ -6,7 +6,11 @@ export type Rapido = 'preguntar' | 'mini';
 /** Plugin nativo propio (sólo existe en la app de Android). */
 const Burbuja = registerPlugin<{ mostrar(): Promise<{ ok: boolean; motivo: string }>; ocultar(): Promise<void> }>('Burbuja');
 
-const deUrl = (u: string | null | undefined): Rapido | null => (/^mirador:\/\/preguntar/.test(u ?? '') ? 'preguntar' : /^mirador:\/\/mini/.test(u ?? '') ? 'mini' : null);
+let pendiente: string | null = null;
+/** Pregunta que llegó en la misma frase que la palabra de activación ("Mirador, ¿cuánto vendí?"). Se entrega una sola vez. */
+export function tomarConsulta(): string | null { const q = pendiente; pendiente = null; return q; }
+const deUrl = (u: string | null | undefined): Rapido | null => { const m = /^mirador:\/\/preguntar\?q=([^&#]+)/.exec(u ?? ''); if (m) { try { pendiente = decodeURIComponent(m[1]); } catch { pendiente = null; } } return deUrl0(u); };
+const deUrl0 = (u: string | null | undefined): Rapido | null => (/^mirador:\/\/preguntar/.test(u ?? '') ? 'preguntar' : /^mirador:\/\/mini/.test(u ?? '') ? 'mini' : null);
 const deHash = (): Rapido | null => (location.hash === '#/mini' ? 'mini' : location.hash === '#/preguntar' ? 'preguntar' : null);
 
 /** Cómo se abrió la app: normal, o por un acceso rápido. */
