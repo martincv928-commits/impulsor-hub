@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx cap add android && cp -r resources/android/res/. android/app/src/main/res/ && npx cap sync android
+      - run: npx cap add android && cp -r resources/android/res/. android/app/src/main/res/ && npx cap sync android && cp -r resources/android/native/res/. android/app/src/main/res/ && cp -r resources/android/native/java/. android/app/src/main/java/ && python3 scripts/android-nativo.py
       - name: Ajustes del manifiesto
         run: |
           M=android/app/src/main/AndroidManifest.xml

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="atajo_preguntar">Preguntar</string>
+    <string name="atajo_preguntar_largo">Preguntar a Mirador por voz</string>
+    <string name="mosaico_preguntar">Preguntar a Mirador</string>
+    <string name="widget_texto">Pregúntale a Mirador</string>
+    <string name="widget_descripcion">Un toque para preguntar por voz</string>
+</resources>

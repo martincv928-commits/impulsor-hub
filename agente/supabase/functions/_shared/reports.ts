@@ -4,7 +4,10 @@ import { LineCapStyle, PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { CarteraResult, InventarioResult, VentasResult } from './erp.ts';
 
 export type ReportKind = 'ventas' | 'cuentas_por_cobrar' | 'cuentas_por_pagar' | 'inventario';
-export interface Attachment { filename: string; mime: string; base64: string }
+/** Vista previa de la tabla (primeras filas) para mostrarla en la app sin abrir el archivo. */
+export interface Preview { title: string; columns: string[]; rows: string[][]; total: number; summary: string[]; notes: string[]; source: string }
+export interface Attachment { filename: string; mime: string; base64: string; preview?: Preview }
+export type Formato = 'pdf' | 'xlsx' | 'csv';
 export interface Table { title: string; columns: string[]; rows: string[][]; summary: string[]; notes: string[]; source: string }
 
 const TITLES: Record<ReportKind, string> = { ventas: 'Reporte de ventas', cuentas_por_cobrar: 'Cuentas por cobrar', cuentas_por_pagar: 'Cuentas por pagar', inventario: 'Inventario' };
@@ -44,15 +47,22 @@ const MONEY_COLS = new Set(['Total', 'Saldo', 'Existencia', 'Proyectado']);
 const thousands = (v: string) => (/^-?\d+(\.\d+)?$/.test(v) ? v.replace(/^(-?\d+)/, (m) => m.replace(/\B(?=(\d{3})+(?!\d))/g, ',')) : v);
 const thousandsInText = (s: string) => s.replace(/-?\d{4,}\.\d{2}/g, (m) => thousands(m));
 
-export async function buildReport(kind: ReportKind, fmt: 'pdf' | 'xlsx', data: unknown, meta: { company: string; periodo: string }, now = new Date()): Promise<Attachment> {
+export async function buildReport(kind: ReportKind, fmt: Formato, data: unknown, meta: { company: string; periodo: string }, now = new Date()): Promise<Attachment> {
   return renderTable(toTable(kind, data), fmt, meta, now, kind);
 }
 
 /** Reporte de cualquier tabla (columnas y filas ya calculadas). `numeric`: columnas que se alinean a la derecha; `money`: las que llevan separador de miles. */
-export async function renderTable(t: Table, fmt: 'pdf' | 'xlsx', meta: { company: string; periodo: string }, now = new Date(), nameBase = 'reporte', opts: { numeric?: Set<string>; money?: Set<string> } = {}): Promise<Attachment> {
+export async function renderTable(t: Table, fmt: Formato, meta: { company: string; periodo: string }, now = new Date(), nameBase = 'reporte', opts: { numeric?: Set<string>; money?: Set<string> } = {}): Promise<Attachment> {
   const NUMS = opts.numeric ?? NUM_COLS, MONEY = opts.money ?? MONEY_COLS; const ts = now.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const base = `${nameBase}_${slug(meta.company)}_${now.toISOString().slice(0, 10)}`;
   const head = trace(meta.company, meta.periodo, ts, t.source);
+  const preview: Preview = { title: t.title, columns: t.columns, rows: t.rows.slice(0, 40).map((r) => r.map((v, i) => (MONEY.has(t.columns[i]) ? thousands(v) : v))), total: t.rows.length, summary: t.summary.slice(0, 8).map(thousandsInText), notes: t.notes.slice(0, 4), source: t.source };
+  if (fmt === 'csv') {
+    // UTF-8 con BOM (Excel respeta los acentos). Valores tal cual salen del cálculo, sin formato de miles.
+    const q = (v: string) => (/[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const csv = '\uFEFF' + [t.columns, ...t.rows].map((r) => r.map((v) => q(String(v ?? ''))).join(',')).join('\r\n') + '\r\n';
+    return { filename: base + '.csv', mime: 'text/csv', base64: b64(new TextEncoder().encode(csv)), preview };
+  }
   if (fmt === 'xlsx') {
     const wb = new ExcelJS.Workbook(); wb.creator = 'Mirador'; wb.created = now;
     const ws = wb.addWorksheet(t.title.slice(0, 31), { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
@@ -84,7 +94,7 @@ export async function renderTable(t: Table, fmt: 'pdf' | 'xlsx', meta: { company
       ws.getColumn(i + 1).width = Math.min(40, Math.max(12, len + 3));
     });
     const buf = new Uint8Array(await wb.xlsx.writeBuffer() as ArrayBuffer);
-    return { filename: base + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: b64(buf) };
+    return { filename: base + '.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', base64: b64(buf), preview };
   }
 
   const pdf = await PDFDocument.create(); pdf.setTitle(t.title); pdf.setCreator('Mirador'); pdf.setProducer('Mirador, de Impulsor Hub');
@@ -151,5 +161,5 @@ export async function renderTable(t: Table, fmt: 'pdf' | 'xlsx', meta: { company
     pg.drawText(latin1('Mirador, de Impulsor Hub · Sólo lectura: este reporte no modifica datos del sistema.'), { x: M, y: M - 6, size: 7.5, font, color: hex(GRIS) });
     const pn = `Página ${i + 1} de ${pages.length}`; pg.drawText(pn, { x: W - M - font.widthOfTextAtSize(pn, 7.5), y: M - 6, size: 7.5, font, color: hex(GRIS) });
   });
-  return { filename: base + '.pdf', mime: 'application/pdf', base64: b64(await pdf.save()) };
+  return { filename: base + '.pdf', mime: 'application/pdf', base64: b64(await pdf.save()), preview };
 }

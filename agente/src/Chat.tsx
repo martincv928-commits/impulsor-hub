@@ -4,8 +4,10 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { api, supabase } from './supabase';
 import { callar, escuchar, hablar, vozDisponible } from './voz';
+import { abrirFlotante, activarBurbuja, esAndroid, quitarBurbuja } from './quick';
 
-interface Att { filename: string; mime: string; base64: string }
+interface Prev { title: string; columns: string[]; rows: string[][]; total: number; summary: string[]; notes: string[]; source: string }
+interface Att { filename: string; mime: string; base64: string; preview?: Prev }
 interface Msg { role: 'user' | 'assistant'; text: string; atts?: Att[]; error?: boolean }
 
 /** En la app (Android) los enlaces blob no se descargan: se guarda el archivo y se abre el menú de compartir (guardar, Drive, WhatsApp…). En el navegador, descarga normal. */
@@ -23,9 +25,10 @@ async function download(a: Att) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string; isAdmin: boolean; goConfig: () => void }) {
+export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMic = 0 }: { tenantId: string; isAdmin: boolean; goConfig: () => void; mini?: boolean; autoMic?: number }) {
   const [msgs, setMsgs] = useState<Msg[]>([]); const [text, setText] = useState('');
   const [busy, setBusy] = useState(false); const [erpOk, setErpOk] = useState<boolean | null>(null);
+  const [prev, setPrev] = useState<Att | null>(null); const [aviso, setAviso] = useState('');
   const [vozOk, setVozOk] = useState(false); const [oyendo, setOyendo] = useState(false); const [hablando, setHablando] = useState(false);
   const [vozAuto, setVozAuto] = useState(() => { try { return localStorage.getItem('mirador_voz') === '1'; } catch { return false; } });
   const conv = useRef<string | null>(null); const end = useRef<HTMLDivElement>(null);
@@ -48,6 +51,8 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
     } catch (err) { setMsgs((m) => [...m, { role: 'assistant', text: (err as Error).message, error: true }]); }
     setBusy(false);
   }
+  useEffect(() => { if (autoMic > 0 && vozOk) dictar(); }, [autoMic, vozOk]);
+  const note = (m: string) => { setAviso(m); setTimeout(() => setAviso(''), 8000); };
   async function dictar() {
     if (oyendo || busy) return; callar(); setHablando(false); setOyendo(true);
     try { const t = await escuchar(); setOyendo(false); await send(null, t, true); }
@@ -68,12 +73,19 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
         )}
         {msgs.map((m, i) => (
           <div key={i} className={'msg ' + m.role + (m.error ? ' err' : '')}>{m.text}
-            {m.atts?.map((a) => <button key={a.filename} className="att" onClick={() => download(a).catch((e) => { if (!/cancel/i.test(String(e?.message ?? e))) alert('No se pudo guardar el archivo: ' + (e?.message ?? e)); })}>⬇ {a.filename}</button>)}
+            {m.atts?.map((a) => <span key={a.filename} className="attrow">{a.preview && <button className="att" onClick={() => setPrev(a)}>👁 Vista previa</button>}<button className="att" onClick={() => download(a).catch((e) => { if (!/cancel/i.test(String(e?.message ?? e))) alert('No se pudo guardar el archivo: ' + (e?.message ?? e)); })}>⬇ {a.filename}</button></span>)}
           </div>
         ))}
         {busy && <div className="msg assistant typing" aria-label="Consultando"><span /><span /><span /></div>}
         <div ref={end} />
       </div>
+      {prev && <Vista a={prev} onClose={() => setPrev(null)} onDownload={() => download(prev).catch(() => {})} />}
+      <div className="vozbar">
+        {!mini && !esAndroid() && <button type="button" className="ghost small" onClick={() => abrirFlotante().then(note)}>🪟 Ventana flotante</button>}
+        {!mini && esAndroid() && <button type="button" className="ghost small" onClick={() => activarBurbuja().then(note)}>🫧 Burbuja</button>}
+        {!mini && esAndroid() && <button type="button" className="ghost small" onClick={() => quitarBurbuja().then(() => note('Burbuja quitada.'))}>✕</button>}
+      </div>
+      {aviso && <p className="note" role="status" style={{ margin: '0 .8rem' }}>{aviso}</p>}
       {vozOk && <div className="vozbar"><button type="button" className="ghost small" onClick={toggleVoz} aria-pressed={vozAuto}>{vozAuto ? '🔊 Respuestas en voz: sí' : '🔈 Respuestas en voz: no'}</button>{hablando && <button type="button" className="ghost small" onClick={() => { callar(); setHablando(false); }}>⏹ Detener</button>}</div>}
       <form className="composer" onSubmit={(e) => send(e)}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Escribe tu pregunta…" maxLength={4000} aria-label="Mensaje" />
@@ -82,4 +94,19 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
       </form>
     </div>
   );
+}
+
+/** Vista previa de un reporte: primeras filas, totales y fuente, sin abrir el archivo. */
+function Vista({ a, onClose, onDownload }: { a: Att; onClose: () => void; onDownload: () => void }) {
+  const p = a.preview!;
+  return (<div className="modal" role="dialog" aria-modal="true" aria-label="Vista previa" onClick={onClose}>
+    <div className="modalbox" onClick={(e) => e.stopPropagation()}>
+      <h3>{p.title}</h3><p className="muted">{p.source}</p>
+      <div className="scrollx"><table className="prev"><thead><tr>{p.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+        <tbody>{p.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody></table></div>
+      {p.total > p.rows.length && <p className="muted">Se muestran {p.rows.length} de {p.total} filas. El archivo trae todas.</p>}
+      {p.summary.map((x, i) => <p key={i} className={i === 0 ? 'strong' : 'muted'}>{x}</p>)}
+      {p.notes.map((x, i) => <p key={i} className="muted small">{x}</p>)}
+      <div className="actions"><button onClick={onDownload}>⬇ {a.filename}</button><button className="ghost" onClick={onClose}>Cerrar</button></div>
+    </div></div>);
 }

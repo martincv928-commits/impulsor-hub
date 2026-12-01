@@ -1,6 +1,6 @@
 // Registro de herramientas del agente. La visibilidad en modo Cliente se decide AQUÍ (código), no en el prompt.
 import { isValidDate, singularize, type DateRange, type ErpConnector } from './erp.ts';
-import { renderTable, type Attachment, type ReportKind } from './reports.ts';
+import { renderTable, type Attachment, type Formato, type ReportKind } from './reports.ts';
 import { ejecutarConsulta, METRICAS, OPS, QueryError, type Consulta, type Resultado } from './universal/query.ts';
 import type { CollectionInfo, DataSource, FetchResult } from './universal/types.ts';
 
@@ -18,7 +18,7 @@ export interface ToolCtx {
   today: string; // YYYY-MM-DD
   companyName: string;
   searchKnowledge: (q: string) => Promise<{ content: string }[]>;
-  buildReport: (kind: ReportKind, fmt: 'pdf' | 'xlsx', data: unknown, meta: { company: string; periodo: string }) => Promise<Attachment>;
+  buildReport: (kind: ReportKind, fmt: Formato, data: unknown, meta: { company: string; periodo: string }) => Promise<Attachment>;
   attachments: Attachment[];
 }
 export interface ToolDef {
@@ -61,11 +61,11 @@ export const TOOLS: ToolDef[] = [
   { name: 'buscar_conocimiento', publicEligible: true, description: 'Busca en la información de la empresa y de su sitio web (políticas, horarios, servicios, preguntas frecuentes).',
     input_schema: { type: 'object', properties: { consulta: { type: 'string' } }, required: ['consulta'] },
     run: async (c, i) => { const q = str(i.consulta); if (!q) throw new Error('Falta la consulta.'); const r = await c.searchKnowledge(q); return r.length ? { fragmentos: r.map((x) => x.content) } : { fragmentos: [], aviso: 'Sin información registrada sobre esto.' }; } },
-  { name: 'generar_reporte', needs: 'erp', publicEligible: false, description: 'Genera un reporte descargable (PDF o Excel) a partir de datos del ERP. Tipos: ventas (requiere desde/hasta), cuentas_por_cobrar, cuentas_por_pagar, inventario.',
-    input_schema: { type: 'object', properties: { reporte: { type: 'string', enum: ['ventas', 'cuentas_por_cobrar', 'cuentas_por_pagar', 'inventario'] }, formato: { type: 'string', enum: ['pdf', 'xlsx'] }, ...dates, al: { type: 'string' } }, required: ['reporte', 'formato'] },
+  { name: 'generar_reporte', needs: 'erp', publicEligible: false, description: 'Genera un reporte descargable (PDF, Excel o CSV) a partir de datos del ERP. Tipos: ventas (requiere desde/hasta), cuentas_por_cobrar, cuentas_por_pagar, inventario.',
+    input_schema: { type: 'object', properties: { reporte: { type: 'string', enum: ['ventas', 'cuentas_por_cobrar', 'cuentas_por_pagar', 'inventario'] }, formato: { type: 'string', enum: ['pdf', 'xlsx', 'csv'] }, ...dates, al: { type: 'string' } }, required: ['reporte', 'formato'] },
     run: async (c, i) => {
-      const kind = i.reporte as ReportKind; const fmt = i.formato as 'pdf' | 'xlsx';
-      if (!['ventas', 'cuentas_por_cobrar', 'cuentas_por_pagar', 'inventario'].includes(kind) || !['pdf', 'xlsx'].includes(fmt)) throw new Error('Reporte o formato no válido.');
+      const kind = i.reporte as ReportKind; const fmt = i.formato as Formato;
+      if (!['ventas', 'cuentas_por_cobrar', 'cuentas_por_pagar', 'inventario'].includes(kind) || !['pdf', 'xlsx', 'csv'].includes(fmt)) throw new Error('Reporte o formato no válido.');
       let data: unknown; let periodo: string;
       if (kind === 'ventas') { const r = range(i); data = await need(c).ventas(r); periodo = `${r.from} a ${r.to}`; }
       else if (kind === 'cuentas_por_cobrar') { const d = asOf(c, i); data = await need(c).cuentasPorCobrar(d); periodo = `al ${d}`; }
@@ -124,10 +124,10 @@ TOOLS.push(
   { name: 'consultar_datos', needs: 'data', publicEligible: false, description: 'Consulta y resume datos de cualquier colección del sistema: filtra, une colecciones por una llave, agrupa (por campo o por mes/día/trimestre/año) y calcula sumas, conteos, promedios, mínimos y máximos. Las cifras las calcula el sistema, no tú: repórtalas tal cual, con el periodo y la fuente. Si hay "notas" o "truncado", avísalo.',
     input_schema: CONSULTA_SCHEMA,
     run: async (c, i) => { const { res, q, fuente, leidas } = await correrConsulta(c, i); return { fuente, consulta: describeConsulta(q), filas_leidas: leidas, ...res }; } },
-  { name: 'reporte_personalizado', needs: 'data', publicEligible: false, description: 'Genera un reporte descargable (PDF o Excel) con el resultado de una consulta sobre cualquier colección (mismos parámetros que consultar_datos, más título y formato). Úsala cuando pidan un reporte, listado o resumen para descargar.',
-    input_schema: { type: 'object', properties: { ...CONSULTA_SCHEMA.properties, titulo: { type: 'string', description: 'Título del reporte.' }, formato: { type: 'string', enum: ['pdf', 'xlsx'] } }, required: ['coleccion', 'titulo', 'formato'] },
+  { name: 'reporte_personalizado', needs: 'data', publicEligible: false, description: 'Genera un reporte descargable (PDF, Excel o CSV) con el resultado de una consulta sobre cualquier colección (mismos parámetros que consultar_datos, más título y formato). Úsala cuando pidan un reporte, listado o resumen para descargar.',
+    input_schema: { type: 'object', properties: { ...CONSULTA_SCHEMA.properties, titulo: { type: 'string', description: 'Título del reporte.' }, formato: { type: 'string', enum: ['pdf', 'xlsx', 'csv'] } }, required: ['coleccion', 'titulo', 'formato'] },
     run: async (c, i) => {
-      const fmt = i.formato as 'pdf' | 'xlsx'; if (!['pdf', 'xlsx'].includes(fmt)) throw new Error('Formato no válido (pdf o xlsx).');
+      const fmt = i.formato as Formato; if (!['pdf', 'xlsx', 'csv'].includes(fmt)) throw new Error('Formato no válido (pdf, xlsx o csv).');
       const titulo = (str(i.titulo) ?? 'Reporte').slice(0, 80); const { res, q, fuente } = await correrConsulta(c, { ...i, limite: Math.max(Number(i.limite) || 0, 500) });
       const metricas = new Set((q.metricas?.length ? q.metricas : (q.agrupar_por?.length ? [{ op: 'conteo' as const }] : [])).map((m: any) => m.alias || (m.campo ? `${m.op}_${m.campo}` : m.op)));
       const summary = [`${res.total_filas} fila(s)${res.truncado ? ` (se muestran ${res.mostradas})` : ''}`];
