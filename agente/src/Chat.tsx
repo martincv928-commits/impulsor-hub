@@ -4,7 +4,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { api, supabase } from './supabase';
 import { callar, escuchar, hablar, vozDisponible } from './voz';
-import { abrirFlotante, activarBurbuja, activarEscucha, desactivarEscucha, escuchaActiva, esAndroid, quitarBurbuja } from './quick';
+import { tomarConsulta, abrirFlotante, activarBurbuja, activarEscucha, desactivarEscucha, escuchaActiva, esAndroid, quitarBurbuja } from './quick';
 
 interface Prev { title: string; columns: string[]; rows: string[][]; total: number; summary: string[]; notes: string[]; source: string }
 interface Att { filename: string; mime: string; base64: string; preview?: Prev }
@@ -54,7 +54,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
     } catch (err) { setMsgs((m) => [...m, { role: 'assistant', text: (err as Error).message, error: true }]); }
     setBusy(false);
   }
-  useEffect(() => { if (autoMic > 0 && vozOk && !libresRef.current) { libresRef.current = true; setLibres(true); ciclo(); } }, [autoMic, vozOk]); // desde el atajo/mosaico/widget arranca en manos libres
+  useEffect(() => { if (autoMic > 0 && vozOk && !libresRef.current) { libresRef.current = true; setLibres(true); ciclo(tomarConsulta() ?? ''); } }, [autoMic, vozOk]); // desde el atajo/mosaico/widget arranca en manos libres
   const note = (m: string) => { setAviso(m); setTimeout(() => setAviso(''), 8000); };
   async function dictar() {
     if (oyendo || busy) return; callar(); setHablando(false); setOyendo(true);
@@ -62,10 +62,11 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
     catch (err) { setOyendo(false); const m = (err as Error).message; if (m && !/cancel/i.test(m)) setMsgs((x) => [...x, { role: 'assistant', text: m, error: true }]); }
   }
   // Manos libres: escucha → contesta en voz → vuelve a escuchar, hasta que lo apagues (o no te oiga dos veces seguidas).
-  async function ciclo() {
+  async function ciclo(primera = '') {
     let fallos = 0; let sinVentana = true;
     while (libresRef.current) {
       let t = '';
+      if (primera) { t = primera; primera = ''; await send(null, t, true); continue; }
       try { setOyendo(true); t = await escuchar(sinVentana); fallos = 0; } catch (e) { fallos++; sinVentana = false; if (/permite/i.test((e as Error).message)) { apagarLibres(); note((e as Error).message); break; } } // si el modo sin ventana falla, usa la ventana de Google
       setOyendo(false);
       if (!libresRef.current) break;

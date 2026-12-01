@@ -34,6 +34,8 @@ public class EscuchaService extends Service {
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private SpeechRecognizer rec;
+    private String ultimo = null;
+    private final Runnable disparo = () -> { if (ultimo != null) detectado(ultimo); };
     private boolean escuchando = false, pausado = false, silenciado = false;
 
     public static void iniciar(Context c) {
@@ -70,7 +72,7 @@ public class EscuchaService extends Service {
         super.onDestroy();
     }
 
-    private void pausar() { pausado = true; h.removeCallbacksAndMessages(null); parar(); desilenciar(); }
+    private void pausar() { pausado = true; ultimo = null; h.removeCallbacksAndMessages(null); parar(); desilenciar(); }
     private void reanudar() { if (!activo || !pausado) return; pausado = false; h.postDelayed(this::empezar, 600); }
 
     private void parar() {
@@ -105,8 +107,15 @@ public class EscuchaService extends Service {
                 @Override public void onBufferReceived(byte[] b) {}
                 @Override public void onEndOfSpeech() {}
                 @Override public void onEvent(int t, Bundle b) {}
-                @Override public void onPartialResults(Bundle b) { revisar(b, false); }
-                @Override public void onResults(Bundle b) { if (!revisar(b, true)) reintentar(250); }
+                @Override public void onPartialResults(Bundle b) {
+                    // Oyó la palabra: se espera a que termines la frase (o 2.5 s) para tomar también lo que pidas en la misma frase.
+                    String t = conPalabra(b);
+                    if (t != null) { ultimo = t; h.removeCallbacks(disparo); h.postDelayed(disparo, 2500); }
+                }
+                @Override public void onResults(Bundle b) {
+                    String t = conPalabra(b);
+                    if (t != null) { h.removeCallbacks(disparo); detectado(t); } else if (ultimo != null) { h.removeCallbacks(disparo); detectado(ultimo); } else reintentar(250);
+                }
                 @Override public void onError(int e) {
                     escuchando = false;
                     if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { activo = false; stopSelf(); return; }
@@ -127,26 +136,31 @@ public class EscuchaService extends Service {
 
     private static String limpia(String s) { return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT); }
 
-    private boolean revisar(Bundle b, boolean fin) {
+    private String conPalabra(Bundle b) {
         ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (r == null) return false;
-        for (String t : r) {
-            String x = limpia(t);
-            if (x.contains("mirador") || x.contains("miradora")) { detectado(); return true; }
-        }
-        return false;
+        if (r == null) return null;
+        for (String t : r) if (limpia(t).contains("mirador")) return t;
+        return null;
     }
 
-    private void detectado() {
-        pausar();
-        Intent abrir = new Intent(this, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("mirador://preguntar"))
+    /** Lo que se dijo después de "Mirador" (vacío si sólo dijo la palabra). */
+    private static String comando(String t) {
+        String x = limpia(t); int i = x.lastIndexOf("mirador");
+        if (i < 0) return "";
+        return x.substring(i + 7).replaceAll("^[\\s,.:;¿?¡!]+|[\\s]+$", "");
+    }
+
+    private void detectado(String frase) {
+        ultimo = null; pausar();
+        String cmd = comando(frase);
+        Intent abrir = new Intent(this, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse(cmd.length() >= 4 ? "mirador://preguntar?q=" + Uri.encode(cmd.length() > 300 ? cmd.substring(0, 300) : cmd) : "mirador://preguntar"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         // Con permiso de “mostrar sobre otras apps” se abre directo; si no, la notificación a pantalla completa (pantalla bloqueada) o un toque.
         try { startActivity(abrir); } catch (Exception e) { /* se usa la notificación */ }
         PendingIntent pi = PendingIntent.getActivity(this, 2, abrir, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CANAL_AVISO)
                 .setSmallIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
-                .setContentTitle("Mirador").setContentText("Te escuché. Toca para hablar.")
+                .setContentTitle("Mirador").setContentText(cmd.length() >= 4 ? "Te escuché: toca para ver la respuesta." : "Te escuché. Toca para hablar.")
                 .setCategory(Notification.CATEGORY_CALL).setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(15000).build();
         getSystemService(NotificationManager.class).notify(ID_AVISO, n);
     }
