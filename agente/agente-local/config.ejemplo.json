@@ -1,0 +1,8 @@
+{
+  "url": "https://lsbayfiblnylafyuxbeh.supabase.co/functions/v1/api",
+  "token": "mir_PEGA_AQUI_LA_LLAVE_QUE_TE_DIO_MIRADOR",
+  "sql": { "server": "localhost", "port": 1433, "database": "NOMBRE_DE_TU_BASE", "user": "mirador_lectura", "password": "••••", "encrypt": false },
+  "max_filas": 20000,
+  "excluir": [],
+  "incluir": []
+}

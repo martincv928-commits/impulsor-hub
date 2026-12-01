@@ -13,7 +13,8 @@ import { MAX_FILE_BYTES, normalizeRows, parseDatasetFile, suggestMapping, type D
 import type { ErpConnector } from '../_shared/erp.ts';
 import { RestDocSource, validarReceta, type Receta } from '../_shared/universal/profile.ts';
 import { RECETAS } from '../_shared/universal/recetas.ts';
-import type { CollectionInfo, FetchResult } from '../_shared/universal/types.ts';
+import type { CollectionInfo, DataSource, FetchResult, Row } from '../_shared/universal/types.ts';
+import { IngestSource, MAX_COLECCIONES, MAX_FILAS_COLECCION, MAX_LOTE_BYTES, validarLote, type IngestStore } from '../_shared/universal/ingest.ts';
 import { buildSystemPrompt, findForbidden, REFUSAL, type Settings } from '../_shared/prompt.ts';
 import { buildReport } from '../_shared/reports.ts';
 import { WIDGET_JS } from '../_shared/widget.ts';
@@ -74,7 +75,7 @@ const loaderFor = (tenant: string): DatasetLoader => async (ds) => {
 
 async function connectorFor(tenant: string): Promise<ErpConnector | null> {
   const { data } = await sb.from('erp_sources').select('type, config, secret_enc').eq('tenant_id', tenant).maybeSingle();
-  if (!data || data.type === 'universal') return null;
+  if (!data || data.type === 'universal' || data.type === 'agente_local') return null;
   const secret = data.secret_enc ? await decryptSecret(data.secret_enc, await encKey(), tenant) : null;
   return buildConnector({ type: data.type, config: data.config ?? {}, secret }, { loadDataset: loaderFor(tenant) });
 }
@@ -85,8 +86,31 @@ function recetaDe(config: any): Receta {
   const r = RECETAS[String(config?.recipe ?? '')]; if (!r) throw new Error('Receta desconocida.');
   return r;
 }
-async function universalSource(tenant: string): Promise<RestDocSource | null> {
+const SISTEMAS_LOCALES: Record<string, string> = { contpaqi: 'CONTPAQi', sql: 'Base SQL Server' };
+/** Datos que el agente local ya envió (tablas ingest_*, sólo accesibles desde esta función). */
+const ingestStore = (tenant: string): IngestStore => ({
+  meta: async () => { const { data } = await sb.from('ingest_meta').select('collection, row_count, truncated, pushed_at').eq('tenant_id', tenant).eq('complete', true).order('collection'); return (data ?? []) as any[]; },
+  rows: async (collection, limit) => {
+    const out: Row[] = [];
+    for (let from = 0; from < limit; from += 1000) {
+      const { data } = await sb.from('ingest_rows').select('data').eq('tenant_id', tenant).eq('collection', collection).order('id').range(from, Math.min(from + 999, limit - 1));
+      if (!data?.length) break; out.push(...data.map((r: any) => r.data)); if (data.length < 1000) break;
+    }
+    return out;
+  },
+});
+const sha256 = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+/** Crea (o rota) la llave de envío del agente. Se devuelve una sola vez; en la base queda sólo su huella. */
+async function newIngestToken(tenant: string): Promise<{ token: string; hint: string }> {
+  const raw = crypto.getRandomValues(new Uint8Array(24)); const token = 'mir_' + btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const hint = '…' + token.slice(-4);
+  const { error } = await sb.from('ingest_tokens').upsert({ tenant_id: tenant, token_hash: await sha256(token), hint, created_at: new Date().toISOString() });
+  if (error) throw new HttpError(500, 'No se pudo crear la llave');
+  return { token, hint };
+}
+async function universalSource(tenant: string): Promise<DataSource | null> {
   const { data } = await sb.from('erp_sources').select('type, config, secret_enc').eq('tenant_id', tenant).maybeSingle();
+  if (data?.type === 'agente_local') return IngestSource.crear(SISTEMAS_LOCALES[String(data.config?.sistema)] ?? 'Sistema local', ingestStore(tenant));
   if (!data || data.type !== 'universal') return null;
   const creds = data.secret_enc ? JSON.parse(await decryptSecret(data.secret_enc, await encKey(), tenant)) : {};
   return new RestDocSource(recetaDe(data.config), creds);
@@ -297,6 +321,7 @@ async function erpTest(tenant: string, actor: string) {
 }
 
 async function route(req: Request, origin: string | null) {
+  if (Number(req.headers.get('content-length') ?? 0) > MAX_LOTE_BYTES * 3) throw new HttpError(413, 'Solicitud demasiado grande');
   const body = await req.json().catch(() => ({}));
   switch (body.action) {
     case 'chat': return chat(req, body, origin);
@@ -347,10 +372,19 @@ async function route(req: Request, origin: string | null) {
         for (const c of receta.credenciales) { const v = body.credentials?.[c.clave]; if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, `Falta: ${c.etiqueta}`); creds[c.clave] = v.trim().slice(0, 300); }
         config = custom ? { receta } : { recipe: receta.id };
         secret_enc = await encryptSecret(JSON.stringify(creds), await encKey(), tenant);
+      } else if (type === 'agente_local') {
+        const sis = String(body.sistema ?? ''); if (!SISTEMAS_LOCALES[sis]) throw new HttpError(400, 'Elige el sistema de la lista.');
+        config = { sistema: sis };
       }
       const { error } = await sb.from('erp_sources').upsert({ tenant_id: tenant, type, config, secret_enc, status: 'sin_probar', last_error: null, last_checked_at: null, updated_at: new Date().toISOString() });
       if (error) throw new HttpError(500, 'No se pudo guardar');
       await audit(tenant, user, 'source_saved', { type });
+      if (cur?.type === 'agente_local' && type !== 'agente_local') { await sb.from('ingest_rows').delete().eq('tenant_id', tenant); await sb.from('ingest_meta').delete().eq('tenant_id', tenant); await sb.from('ingest_tokens').delete().eq('tenant_id', tenant); }
+      if (type === 'agente_local') {
+        const { data: tk } = await sb.from('ingest_tokens').select('hint').eq('tenant_id', tenant).maybeSingle();
+        const fresh = tk ? null : await newIngestToken(tenant);
+        return { ok: true, detail: 'Listo. Instala el agente en la computadora donde está tu sistema y ejecútalo; cuando lleguen datos, pulsa “Revisar datos recibidos”.', token: fresh?.token ?? null, hint: fresh?.hint ?? tk?.hint ?? null };
+      }
       if (type === 'files') return { ok: true, detail: 'Listo. Ahora carga tus archivos.' };
       return erpTest(tenant, user);
     }
@@ -442,6 +476,44 @@ async function route(req: Request, origin: string | null) {
       const { error } = await sb.from('source_catalog').update(upd).eq('tenant_id', tenant).eq('collection', col);
       if (error) throw new HttpError(500, 'No se pudo guardar');
       await audit(tenant, user, 'catalog_updated', { collection: col });
+      return { ok: true };
+    }
+    case 'ingest_token': {
+      const { tenant, user } = await requireAdmin(req, body.tenant_id);
+      const { data: cur } = await sb.from('erp_sources').select('type').eq('tenant_id', tenant).maybeSingle();
+      if (cur?.type !== 'agente_local') throw new HttpError(400, 'Primero elige un sistema con agente local.');
+      const t = await newIngestToken(tenant); await audit(tenant, user, 'ingest_token_rotated', {});
+      return { ok: true, token: t.token, hint: t.hint };
+    }
+    case 'ingest_info': {
+      const { tenant } = await requireAdmin(req, body.tenant_id);
+      const { data: tk } = await sb.from('ingest_tokens').select('hint').eq('tenant_id', tenant).maybeSingle();
+      const { data: m } = await sb.from('ingest_meta').select('collection, row_count, truncated, pushed_at').eq('tenant_id', tenant).eq('complete', true).order('collection');
+      return { ok: true, hint: tk?.hint ?? null, tablas: m ?? [] };
+    }
+    case 'ingest_put': {
+      // Sin sesión de usuario: lo llama el agente local con su llave. Sólo escribe en las tablas de envío de SU empresa y sólo si la fuente es un agente local.
+      const token = typeof body.token === 'string' ? body.token : ''; if (!/^mir_[A-Za-z0-9_-]{20,80}$/.test(token)) throw new HttpError(401, 'Llave inválida');
+      const { data: tk } = await sb.from('ingest_tokens').select('tenant_id').eq('token_hash', await sha256(token)).maybeSingle();
+      if (!tk) throw new HttpError(401, 'Llave inválida o revocada');
+      const tenant = tk.tenant_id as string;
+      const { data: src } = await sb.from('erp_sources').select('type').eq('tenant_id', tenant).maybeSingle();
+      if (src?.type !== 'agente_local') throw new HttpError(409, 'Esta empresa ya no usa el agente local');
+      let lote; try { lote = validarLote(body); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'Lote inválido'); }
+      const { data: m } = await sb.from('ingest_meta').select('row_count').eq('tenant_id', tenant).eq('collection', lote.coleccion).maybeSingle();
+      if (lote.parte === 0) {
+        if (!m) { const { count } = await sb.from('ingest_meta').select('collection', { count: 'exact', head: true }).eq('tenant_id', tenant); if ((count ?? 0) >= MAX_COLECCIONES) throw new HttpError(400, `Máximo ${MAX_COLECCIONES} tablas.`); }
+        await sb.from('ingest_rows').delete().eq('tenant_id', tenant).eq('collection', lote.coleccion);
+        const { error } = await sb.from('ingest_meta').upsert({ tenant_id: tenant, collection: lote.coleccion, row_count: 0, truncated: false, pushed_at: new Date().toISOString(), complete: false });
+        if (error) throw new HttpError(500, 'No se pudo guardar');
+      } else if (!m) throw new HttpError(400, 'Falta la primera parte de esta tabla.');
+      const have = lote.parte === 0 ? 0 : m!.row_count;
+      if (have + lote.filas.length > MAX_FILAS_COLECCION) throw new HttpError(400, `Máximo ${MAX_FILAS_COLECCION} filas por tabla.`);
+      for (let i = 0; i < lote.filas.length; i += 500) {
+        const { error } = await sb.from('ingest_rows').insert(lote.filas.slice(i, i + 500).map((data) => ({ tenant_id: tenant, collection: lote.coleccion, data })));
+        if (error) throw new HttpError(500, 'No se pudieron guardar las filas');
+      }
+      await sb.from('ingest_meta').update({ row_count: have + lote.filas.length, ...(lote.ultima ? { complete: true, truncated: lote.truncado, pushed_at: new Date().toISOString() } : {}) }).eq('tenant_id', tenant).eq('collection', lote.coleccion);
       return { ok: true };
     }
     case 'erp_test': { const { tenant, user } = await requireAdmin(req, body.tenant_id); return erpTest(tenant, user); }
