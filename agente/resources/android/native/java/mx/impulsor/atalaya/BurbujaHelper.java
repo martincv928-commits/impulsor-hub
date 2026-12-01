@@ -50,6 +50,7 @@ public final class BurbujaHelper {
 
         Notification.BubbleMetadata meta = new Notification.BubbleMetadata.Builder(pi, icono)
                 .setDesiredHeight(640)
+                .setAutoExpandBubble(true)
                 .setSuppressNotification(true)
                 .build();
 
@@ -67,6 +68,15 @@ public final class BurbujaHelper {
                 .setOngoing(false)
                 .build();
         nm.notify(ID, n);
+        // Si el sistema no permite burbujas para Mirador, abre directo esa pantalla de ajustes.
+        if (Build.VERSION.SDK_INT >= 31 && !nm.areBubblesAllowed()) {
+            try {
+                Intent aj = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, c.getPackageName())
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(aj);
+            } catch (Exception e) { /* sin pantalla: el usuario lo activa a mano */ }
+        }
         return true;
     }
 
