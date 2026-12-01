@@ -31,6 +31,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
   const [prev, setPrev] = useState<Att | null>(null); const [aviso, setAviso] = useState('');
   const [vozOk, setVozOk] = useState(false); const [oyendo, setOyendo] = useState(false); const [hablando, setHablando] = useState(false);
   const [vozAuto, setVozAuto] = useState(() => { try { return localStorage.getItem('mirador_voz') === '1'; } catch { return false; } });
+  const [libres, setLibres] = useState(false); const libresRef = useRef(false);
   const conv = useRef<string | null>(null); const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -47,7 +48,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
       const r = await api<{ conversation_id: string; reply: string; attachments: Att[] }>({ action: 'chat', tenant_id: tenantId, conversation_id: conv.current, message: t });
       conv.current = r.conversation_id;
       setMsgs((m) => [...m, { role: 'assistant', text: r.reply, atts: r.attachments }]);
-      if (porVoz || vozAuto) { setHablando(true); hablar(r.reply).catch(() => {}).finally(() => setHablando(false)); }
+      if (porVoz || vozAuto) { setHablando(true); const p = hablar(r.reply).catch(() => {}).finally(() => setHablando(false)); if (libresRef.current) await p; }
     } catch (err) { setMsgs((m) => [...m, { role: 'assistant', text: (err as Error).message, error: true }]); }
     setBusy(false);
   }
@@ -58,6 +59,21 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
     try { const t = await escuchar(); setOyendo(false); await send(null, t, true); }
     catch (err) { setOyendo(false); const m = (err as Error).message; if (m && !/cancel/i.test(m)) setMsgs((x) => [...x, { role: 'assistant', text: m, error: true }]); }
   }
+  // Manos libres: escucha → contesta en voz → vuelve a escuchar, hasta que lo apagues (o no te oiga dos veces seguidas).
+  async function ciclo() {
+    let fallos = 0;
+    while (libresRef.current) {
+      let t = '';
+      try { setOyendo(true); t = await escuchar(true); fallos = 0; } catch { fallos++; }
+      setOyendo(false);
+      if (!libresRef.current) break;
+      if (!t) { if (fallos >= 2) { apagarLibres(); note('Manos libres apagado: no te escuché. Vuelve a activarlo cuando quieras.'); } continue; }
+      await send(null, t, true);
+    }
+  }
+  function apagarLibres() { libresRef.current = false; setLibres(false); callar(); setHablando(false); setOyendo(false); }
+  function toggleLibres() { if (libresRef.current) { apagarLibres(); return; } libresRef.current = true; setLibres(true); ciclo(); }
+  useEffect(() => () => { libresRef.current = false; }, []);
   const toggleVoz = () => { const n = !vozAuto; setVozAuto(n); try { localStorage.setItem('mirador_voz', n ? '1' : '0'); } catch { /* sin almacenamiento */ } if (!n) { callar(); setHablando(false); } };
   const ideas = ['¿Cuánto vendimos este mes?', 'Cuentas por cobrar vencidas', 'Reporte de ventas del mes en Excel', 'Productos con poco inventario'];
   return (
@@ -86,7 +102,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
         {!mini && esAndroid() && <button type="button" className="ghost small" onClick={() => quitarBurbuja().then(() => note('Burbuja quitada.'))}>✕</button>}
       </div>
       {aviso && <p className="note" role="status" style={{ margin: '0 .8rem' }}>{aviso}</p>}
-      {vozOk && <div className="vozbar"><button type="button" className="ghost small" onClick={toggleVoz} aria-pressed={vozAuto}>{vozAuto ? '🔊 Respuestas en voz: sí' : '🔈 Respuestas en voz: no'}</button>{hablando && <button type="button" className="ghost small" onClick={() => { callar(); setHablando(false); }}>⏹ Detener</button>}</div>}
+      {vozOk && <div className="vozbar"><button type="button" className="ghost small" onClick={toggleVoz} aria-pressed={vozAuto}>{vozAuto ? '🔊 Respuestas en voz: sí' : '🔈 Respuestas en voz: no'}</button>{hablando && <button type="button" className="ghost small" onClick={() => { callar(); setHablando(false); }}>⏹ Detener</button>}<button type="button" className={'ghost small' + (libres ? ' on' : '')} onClick={toggleLibres} aria-pressed={libres}>{libres ? '🎙 Manos libres: ACTIVO (tocar para apagar)' : '🎙 Manos libres'}</button></div>}
       <form className="composer" onSubmit={(e) => send(e)}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Escribe tu pregunta…" maxLength={4000} aria-label="Mensaje" />
         {vozOk && <button type="button" className={'ghost mic' + (oyendo ? ' on' : '')} onClick={dictar} disabled={busy} aria-label="Preguntar por voz" title="Preguntar por voz">{oyendo ? '…' : '🎤'}</button>}
