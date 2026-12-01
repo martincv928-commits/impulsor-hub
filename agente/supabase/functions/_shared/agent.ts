@@ -6,7 +6,7 @@ export interface ToolTrace { tool: string; params: Record<string, unknown>; ok: 
 export interface AgentUsage { input_tokens: number; output_tokens: number; calls: number }
 export interface AgentResult { text: string; traces: ToolTrace[]; usage: AgentUsage }
 
-const MAX_RESULT_CHARS = 14000;
+const MAX_RESULT_CHARS = 8000;
 export function compactResult(v: unknown): string {
   const s = JSON.stringify(v);
   return s.length <= MAX_RESULT_CHARS ? s : s.slice(0, MAX_RESULT_CHARS) + '…[resultado recortado: hay más datos de los mostrados]';
