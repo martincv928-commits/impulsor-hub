@@ -52,7 +52,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
     } catch (err) { setMsgs((m) => [...m, { role: 'assistant', text: (err as Error).message, error: true }]); }
     setBusy(false);
   }
-  useEffect(() => { if (autoMic > 0 && vozOk) dictar(); }, [autoMic, vozOk]);
+  useEffect(() => { if (autoMic > 0 && vozOk && !libresRef.current) { libresRef.current = true; setLibres(true); ciclo(); } }, [autoMic, vozOk]); // desde el atajo/mosaico/widget arranca en manos libres
   const note = (m: string) => { setAviso(m); setTimeout(() => setAviso(''), 8000); };
   async function dictar() {
     if (oyendo || busy) return; callar(); setHablando(false); setOyendo(true);
@@ -61,10 +61,10 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
   }
   // Manos libres: escucha → contesta en voz → vuelve a escuchar, hasta que lo apagues (o no te oiga dos veces seguidas).
   async function ciclo() {
-    let fallos = 0;
+    let fallos = 0; let sinVentana = true;
     while (libresRef.current) {
       let t = '';
-      try { setOyendo(true); t = await escuchar(true); fallos = 0; } catch { fallos++; }
+      try { setOyendo(true); t = await escuchar(sinVentana); fallos = 0; } catch (e) { fallos++; sinVentana = false; if (/permite/i.test((e as Error).message)) { apagarLibres(); note((e as Error).message); break; } } // si el modo sin ventana falla, usa la ventana de Google
       setOyendo(false);
       if (!libresRef.current) break;
       if (!t) { if (fallos >= 2) { apagarLibres(); note('Manos libres apagado: no te escuché. Vuelve a activarlo cuando quieras.'); } continue; }
