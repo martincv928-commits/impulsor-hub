@@ -56,6 +56,7 @@ public class EscuchaService extends Service {
         nm.createNotificationChannel(aviso);
         Intent abrir = new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 1, abrir, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        abrirPi = pi;
         Notification n = new Notification.Builder(this, CANAL)
                 .setSmallIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
                 .setContentTitle("Mirador está esperando tu voz")
@@ -70,6 +71,21 @@ public class EscuchaService extends Service {
         h.removeCallbacksAndMessages(null); parar(); desilenciar();
         if (instancia == this) instancia = null;
         super.onDestroy();
+    }
+
+    private PendingIntent abrirPi;
+    private String estado = "";
+    /** Muestra en la notificación fija qué está pasando (sirve para diagnosticar si no reacciona). */
+    private void estado(String e) {
+        if (e.equals(estado)) return; estado = e;
+        try {
+            Notification n = new Notification.Builder(this, CANAL)
+                    .setSmallIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
+                    .setContentTitle("Mirador está esperando tu voz")
+                    .setContentText(e).setStyle(new Notification.BigTextStyle().bigText("Di “Mirador” y tu pregunta.\n" + e))
+                    .setContentIntent(abrirPi).setOngoing(true).setOnlyAlertOnce(true).build();
+            getSystemService(NotificationManager.class).notify(ID, n);
+        } catch (Exception x) { /* sólo informativo */ }
     }
 
     private void pausar() { pausado = true; ultimo = null; h.removeCallbacksAndMessages(null); parar(); desilenciar(); }
@@ -96,12 +112,12 @@ public class EscuchaService extends Service {
 
     private void empezar() {
         if (!activo || pausado || escuchando) return;
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { reintentar(5000); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { estado("Este teléfono no tiene reconocimiento de voz disponible."); reintentar(5000); return; }
         try {
             parar(); silenciar();
             rec = SpeechRecognizer.createSpeechRecognizer(this);
             rec.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle b) {}
+                @Override public void onReadyForSpeech(Bundle b) { estado("Escuchando…"); }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float v) {}
                 @Override public void onBufferReceived(byte[] b) {}
@@ -109,6 +125,7 @@ public class EscuchaService extends Service {
                 @Override public void onEvent(int t, Bundle b) {}
                 @Override public void onPartialResults(Bundle b) {
                     // Oyó la palabra: se espera a que termines la frase (o 2.5 s) para tomar también lo que pidas en la misma frase.
+                    java.util.List<String> pr = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); if (pr != null && !pr.isEmpty()) estado("Oí: “" + pr.get(0) + "”");
                     String t = conPalabra(b);
                     if (t != null) { ultimo = t; h.removeCallbacks(disparo); h.postDelayed(disparo, 2500); }
                 }
@@ -118,7 +135,8 @@ public class EscuchaService extends Service {
                 }
                 @Override public void onError(int e) {
                     escuchando = false;
-                    if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { activo = false; stopSelf(); return; }
+                    if (e != SpeechRecognizer.ERROR_NO_MATCH && e != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) estado("Error del reconocedor (código " + e + "). Reintentando…");
+                    if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { estado("Falta el permiso de micrófono."); activo = false; stopSelf(); return; }
                     reintentar(e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || e == SpeechRecognizer.ERROR_CLIENT ? 1500 : 300);
                 }
             });
@@ -128,7 +146,7 @@ public class EscuchaService extends Service {
                     .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                     .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
-            escuchando = true; rec.startListening(i);
+            escuchando = true; rec.startListening(i); estado("Escuchando…");
         } catch (Exception e) { escuchando = false; reintentar(2000); }
     }
 
