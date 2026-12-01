@@ -174,7 +174,23 @@ public class EscuchaService extends Service {
         Intent abrir = new Intent(this, MainActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse(cmd.length() >= 4 ? "mirador://preguntar?q=" + Uri.encode(cmd.length() > 300 ? cmd.substring(0, 300) : cmd) : "mirador://preguntar"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         // Con permiso de “mostrar sobre otras apps” se abre directo; si no, la notificación a pantalla completa (pantalla bloqueada) o un toque.
+        boolean sobre = Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this);
+        if (!sobre) estado("Se abre sola sólo si activas: Ajustes → Apps → Mirador → “Mostrarse sobre otras apps”.");
+        android.view.View marca = null; android.view.WindowManager wm = null;
+        if (sobre) {
+            // Android deja abrir una pantalla desde segundo plano si la app tiene una ventana visible: se pone una de 1 píxel un instante.
+            try {
+                wm = (android.view.WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                marca = new android.view.View(this);
+                android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(1, 1,
+                        android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                        android.graphics.PixelFormat.TRANSLUCENT);
+                wm.addView(marca, lp);
+            } catch (Exception e) { marca = null; }
+        }
         try { startActivity(abrir); } catch (Exception e) { /* se usa la notificación */ }
+        if (marca != null) { final android.view.View m = marca; final android.view.WindowManager w = wm; h.postDelayed(() -> { try { w.removeView(m); } catch (Exception e) { /* ya quitada */ } }, 4000); }
         PendingIntent pi = PendingIntent.getActivity(this, 2, abrir, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, CANAL_AVISO)
                 .setSmallIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
