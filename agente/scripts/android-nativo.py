@@ -41,8 +41,6 @@ extra = '''
             </intent-filter>
         </service>
 
-        <service android:name=".EscuchaService" android:exported="false" android:foregroundServiceType="microphone" />
-
         <receiver android:name=".PreguntarWidget" android:exported="true" android:label="Preguntar a Mirador">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -51,13 +49,6 @@ extra = '''
         </receiver>
     </application>'''
 s = una_vez(r'</application>', extra, s, '</application>')
-
-# 2b) Permisos de la palabra de activación (escucha en segundo plano)
-for perm in ['RECORD_AUDIO', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE', 'USE_FULL_SCREEN_INTENT', 'SYSTEM_ALERT_WINDOW', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS']:
-    if perm not in s:
-        s = una_vez(r'</manifest>', f'    <uses-permission android:name="android.permission.{perm}" />\n</manifest>', s, '</manifest>')
-if 'android.speech.RecognitionService' not in s:
-    s = una_vez(r'</manifest>', '    <queries><intent><action android:name="android.speech.RecognitionService" /></intent></queries>\n</manifest>', s, '</manifest>')
 
 # 3) Permiso para publicar la burbuja (Android 13+)
 if 'POST_NOTIFICATIONS' not in s:

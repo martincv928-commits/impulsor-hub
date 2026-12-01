@@ -7,7 +7,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(BurbujaPlugin.class);
-        registerPlugin(EscuchaPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
