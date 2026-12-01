@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { api, supabase } from './supabase';
+import { callar, escuchar, hablar, vozDisponible } from './voz';
 
 interface Att { filename: string; mime: string; base64: string }
 interface Msg { role: 'user' | 'assistant'; text: string; atts?: Att[]; error?: boolean }
@@ -25,24 +26,34 @@ async function download(a: Att) {
 export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string; isAdmin: boolean; goConfig: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]); const [text, setText] = useState('');
   const [busy, setBusy] = useState(false); const [erpOk, setErpOk] = useState<boolean | null>(null);
+  const [vozOk, setVozOk] = useState(false); const [oyendo, setOyendo] = useState(false); const [hablando, setHablando] = useState(false);
+  const [vozAuto, setVozAuto] = useState(() => { try { return localStorage.getItem('mirador_voz') === '1'; } catch { return false; } });
   const conv = useRef<string | null>(null); const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isAdmin) return;
     supabase.rpc('erp_source_public', { p_tenant: tenantId }).then(({ data, error }) => { if (!error) setErpOk(!!data?.[0] && data[0].status === 'ok'); });
   }, [tenantId, isAdmin]);
+  useEffect(() => { vozDisponible().then(setVozOk); return () => { callar(); }; }, []);
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs, busy]);
 
-  async function send(e: React.FormEvent, preset?: string) {
-    e.preventDefault(); const t = (preset ?? text).trim(); if (!t || busy) return;
+  async function send(e: React.FormEvent | null, preset?: string, porVoz = false) {
+    e?.preventDefault(); const t = (preset ?? text).trim(); if (!t || busy) return; callar();
     setText(''); setBusy(true); setMsgs((m) => [...m, { role: 'user', text: t }]);
     try {
       const r = await api<{ conversation_id: string; reply: string; attachments: Att[] }>({ action: 'chat', tenant_id: tenantId, conversation_id: conv.current, message: t });
       conv.current = r.conversation_id;
       setMsgs((m) => [...m, { role: 'assistant', text: r.reply, atts: r.attachments }]);
+      if (porVoz || vozAuto) { setHablando(true); hablar(r.reply).catch(() => {}).finally(() => setHablando(false)); }
     } catch (err) { setMsgs((m) => [...m, { role: 'assistant', text: (err as Error).message, error: true }]); }
     setBusy(false);
   }
+  async function dictar() {
+    if (oyendo || busy) return; callar(); setHablando(false); setOyendo(true);
+    try { const t = await escuchar(); setOyendo(false); await send(null, t, true); }
+    catch (err) { setOyendo(false); const m = (err as Error).message; if (m && !/cancel/i.test(m)) setMsgs((x) => [...x, { role: 'assistant', text: m, error: true }]); }
+  }
+  const toggleVoz = () => { const n = !vozAuto; setVozAuto(n); try { localStorage.setItem('mirador_voz', n ? '1' : '0'); } catch { /* sin almacenamiento */ } if (!n) { callar(); setHablando(false); } };
   const ideas = ['¿Cuánto vendimos este mes?', 'Cuentas por cobrar vencidas', 'Reporte de ventas del mes en Excel', 'Productos con poco inventario'];
   return (
     <div className="chat">
@@ -63,8 +74,10 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
         {busy && <div className="msg assistant typing" aria-label="Consultando"><span /><span /><span /></div>}
         <div ref={end} />
       </div>
-      <form className="composer" onSubmit={send}>
+      {vozOk && <div className="vozbar"><button type="button" className="ghost small" onClick={toggleVoz} aria-pressed={vozAuto}>{vozAuto ? '🔊 Respuestas en voz: sí' : '🔈 Respuestas en voz: no'}</button>{hablando && <button type="button" className="ghost small" onClick={() => { callar(); setHablando(false); }}>⏹ Detener</button>}</div>}
+      <form className="composer" onSubmit={(e) => send(e)}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Escribe tu pregunta…" maxLength={4000} aria-label="Mensaje" />
+        {vozOk && <button type="button" className={'ghost mic' + (oyendo ? ' on' : '')} onClick={dictar} disabled={busy} aria-label="Preguntar por voz" title="Preguntar por voz">{oyendo ? '…' : '🎤'}</button>}
         <button disabled={busy || !text.trim()}>Enviar</button>
       </form>
     </div>

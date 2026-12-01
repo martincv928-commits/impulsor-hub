@@ -57,3 +57,7 @@ details.ds { border:1px solid var(--bd); border-radius:10px; padding:.5rem .7rem
 .errs { color:var(--err); font-size:.9rem; }
 
 .composer button { flex:none; }
+
+.vozbar { display:flex; gap:.5rem; justify-content:flex-end; padding:.3rem .8rem 0; }
+.composer .mic { min-width:3rem; font-size:1.25rem; }
+.composer .mic.on { background:var(--mar, #14B8A6); color:#0B1F33; }
