@@ -25,7 +25,7 @@ export function alRecibirRapido(cb: (r: Rapido) => void): () => void {
 export const esAndroid = () => Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
 export async function activarBurbuja(): Promise<string> {
-  try { const r = await Burbuja.mostrar(); return r.ok ? 'Burbuja activada. Si no la ves, permite las burbujas de Mirador en Ajustes → Notificaciones.' : r.motivo || 'No se pudo activar la burbuja.'; }
+  try { const r = await Burbuja.mostrar(); return r.ok ? 'Listo. Si Android abre una pantalla de ajustes, elige "Todas las conversaciones pueden mostrarse como burbujas" (o "Seleccionadas" y marca Mirador); luego pulsa 🫧 otra vez.' : r.motivo || 'No se pudo activar la burbuja.'; }
   catch (e) { return (e as Error).message || 'No se pudo activar la burbuja.'; }
 }
 export async function quitarBurbuja(): Promise<void> { try { await Burbuja.ocultar(); } catch { /* ya no estaba */ } }
