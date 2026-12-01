@@ -14,12 +14,12 @@ export async function vozDisponible(): Promise<boolean> {
 }
 
 /** Escucha una frase y devuelve el texto. Lanza Error con un mensaje claro si no se pudo. */
-export async function escuchar(): Promise<string> {
+export async function escuchar(sinVentana = false): Promise<string> {
   if (native()) {
     let p = await SpeechRecognition.checkPermissions();
     if (p.speechRecognition !== 'granted') p = await SpeechRecognition.requestPermissions();
     if (p.speechRecognition !== 'granted') throw new Error('Para hablar, permite el micrófono a Mirador en los permisos del teléfono.');
-    const r = await SpeechRecognition.start({ language: LANG, maxResults: 1, prompt: 'Habla ahora…', partialResults: false, popup: true });
+    const r = await SpeechRecognition.start({ language: LANG, maxResults: 1, prompt: 'Habla ahora…', partialResults: false, popup: !sinVentana });
     const t = r.matches?.[0]?.trim();
     if (!t) throw new Error('No te escuché. Intenta de nuevo.');
     return t;
