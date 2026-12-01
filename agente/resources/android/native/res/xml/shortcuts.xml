@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="preguntar"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/atajo_preguntar"
+        android:shortcutLongLabel="@string/atajo_preguntar_largo">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="mx.impulsor.atalaya"
+            android:targetClass="mx.impulsor.atalaya.MainActivity"
+            android:data="mirador://preguntar" />
+    </shortcut>
+</shortcuts>

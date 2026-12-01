@@ -5,17 +5,20 @@ import { BRAND } from './brand';
 import Logo, { Wordmark } from './Logo';
 import Chat from './Chat';
 import Config from './Config';
+import { alRecibirRapido, lanzamiento, type Rapido } from './quick';
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [rapido, setRapido] = useState<Rapido | null | undefined>(undefined); const [ping, setPing] = useState(0);
+  useEffect(() => { lanzamiento().then((r) => { setRapido(r); if (r === 'preguntar') setPing(1); }); return alRecibirRapido((r) => { setRapido(r); if (r === 'preguntar') setPing((n) => n + 1); }); }, []);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => sub.subscription.unsubscribe();
   }, []);
-  if (session === undefined) return <Splash />;
+  if (session === undefined || rapido === undefined) return <Splash />;
   if (!session) return <Login />;
-  return <Home />;
+  return <Home mini={rapido === 'mini'} ping={ping} />;
 }
 
 function Splash({ text = 'Cargando…' }: { text?: string }) {
@@ -49,10 +52,11 @@ function Login() {
 }
 
 interface Tenant { id: string; name: string }
-function Home() {
+function Home({ mini = false, ping = 0 }: { mini?: boolean; ping?: number }) {
   const [tenants, setTenants] = useState<Tenant[] | null>(null);
   const [role, setRole] = useState<string>('');
   const [tab, setTab] = useState<'chat' | 'config'>('chat');
+  useEffect(() => { if (ping > 0) setTab('chat'); }, [ping]);
   const [err, setErr] = useState('');
   async function load() {
     const { data, error } = await supabase.from('tenants').select('id, name');
@@ -69,6 +73,7 @@ function Home() {
   if (!tenants) return <Splash />;
   if (!tenants.length) return <Onboarding onDone={load} />;
   const t = tenants[0];
+  if (mini) return (<div className="shell mini"><div className="minibar"><Logo size={22} /><strong>Mirador</strong></div>{(role === 'admin' || role === 'gerente') ? <Chat tenantId={t.id} isAdmin={false} goConfig={() => {}} mini autoMic={ping} /> : <p className="center">Sin acceso al asistente.</p>}</div>);
   return (
     <div className="shell">
       <header>
@@ -79,7 +84,7 @@ function Home() {
           <button className="ghost" onClick={() => supabase.auth.signOut()}>Salir</button>
         </nav>
       </header>
-      {tab === 'chat' && (role === 'admin' || role === 'gerente') && <Chat tenantId={t.id} isAdmin={role === 'admin'} goConfig={() => setTab('config')} />}
+      {tab === 'chat' && (role === 'admin' || role === 'gerente') && <Chat tenantId={t.id} isAdmin={role === 'admin'} goConfig={() => setTab('config')} autoMic={ping} />}
       {tab === 'chat' && role === 'lector' && <p className="center">Tu rol es "lector": no tienes acceso al asistente. Pide al administrador que te cambie a "gerente".</p>}
       {tab === 'config' && role === 'admin' && <Config tenantId={t.id} />}
     </div>
