@@ -24,6 +24,7 @@ export async function makeDb(): Promise<Db> {
   await db.exec(readFileSync('supabase/migrations/0007_llm_byok.sql', 'utf8'));
   await db.exec(readFileSync('supabase/migrations/0008_universal.sql', 'utf8'));
   await db.exec(readFileSync('supabase/migrations/0009_ingest.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/0010_telegram.sql', 'utf8'));
   return db;
 }
 export async function newUser(db: Db, email: string): Promise<string> {

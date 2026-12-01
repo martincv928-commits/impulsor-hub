@@ -6,7 +6,7 @@ import Datos from './Datos';
 type S = { company_name: string; company_profile: string; rules: string; forbidden_topics: string[]; tone: string; website_url: string; human_contact: string };
 const PUBLIC_TOOLS = [['buscar_conocimiento', 'Responder con la información de la empresa y del sitio'], ['catalogo_productos', 'Mostrar el catálogo de productos publicados en Odoo (requiere módulo Sitio web)']] as const;
 
-const TABS = [['empresa', 'Empresa'], ['erp', 'Datos'], ['publico', 'Público'], ['conocimiento', 'Conocimiento'], ['sitio', 'Sitio web'], ['whatsapp', 'WhatsApp'], ['uso', 'Uso'], ['equipo', 'Equipo']] as const;
+const TABS = [['empresa', 'Empresa'], ['erp', 'Datos'], ['publico', 'Público'], ['conocimiento', 'Conocimiento'], ['sitio', 'Sitio web'], ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram'], ['uso', 'Uso'], ['equipo', 'Equipo']] as const;
 type TabId = (typeof TABS)[number][0];
 
 export default function Config({ tenantId }: { tenantId: string }) {
@@ -22,6 +22,7 @@ export default function Config({ tenantId }: { tenantId: string }) {
     {tab === 'conocimiento' && <Conocimiento t={tenantId} />}
     {tab === 'sitio' && <Sitio t={tenantId} />}
     {tab === 'whatsapp' && <WhatsApp t={tenantId} />}
+    {tab === 'telegram' && <Telegram t={tenantId} />}
     {tab === 'uso' && <Uso t={tenantId} />}
     {tab === 'equipo' && <Equipo t={tenantId} />}
   </div>);
@@ -135,6 +136,39 @@ function WhatsApp({ t }: { t: string }) {
     <input type="email" value={n.email} onChange={(e) => setN({ ...n, email: e.target.value })} placeholder="correo del gerente/admin" />
     <input value={n.phone} onChange={(e) => setN({ ...n, phone: e.target.value })} placeholder="Con código de país (5215512345678)" />
     <button onClick={add} disabled={!n.email || !n.phone}>Autorizar número</button>{msg && <span className="note">{msg}</span>}</section>);
+}
+
+function Telegram({ t }: { t: string }) {
+  const [info, setInfo] = useState<{ bot: string | null; links: { chat_id: string; email: string }[] } | null>(null);
+  const [token, setToken] = useState(''); const [cod, setCod] = useState<{ code: string; url: string; minutos: number } | null>(null);
+  const [msg, say] = useMsg(); const [busy, setBusy] = useState(false);
+  const load = () => api<any>({ action: 'tg_info', tenant_id: t }).then(setInfo).catch((e) => say((e as Error).message));
+  useEffect(() => { load(); }, [t]);
+  async function conectar(e: React.FormEvent) { e.preventDefault(); setBusy(true); try { const r = await api<{ bot: string }>({ action: 'tg_save', tenant_id: t, token }); setToken(''); say('✔ Bot conectado: @' + r.bot); load(); } catch (err) { say((err as Error).message); } setBusy(false); }
+  async function codigo() { setBusy(true); try { setCod(await api<any>({ action: 'tg_code', tenant_id: t })); } catch (err) { say((err as Error).message); } setBusy(false); }
+  async function quitar() { if (!confirm('Se desconecta el bot y se desvinculan todos los chats. ¿Continuar?')) return; await api({ action: 'tg_remove', tenant_id: t }).catch((e) => say((e as Error).message)); setCod(null); load(); }
+  if (!info) return null;
+  return (<>
+    <section className="card"><h2>Telegram (modo Gerente)</h2>
+      <p className="muted">Pregúntale a Mirador desde Telegram, por escrito, y recibe los reportes como archivo. Sólo contestan los chats que tú vincules; sólo consulta, nunca modifica nada.</p>
+      {info.bot ? <p>Bot conectado: <strong>@{info.bot}</strong> <button className="link" onClick={quitar}>desconectar</button></p> : <>
+        <ol className="muted">
+          <li>En Telegram abre <strong>@BotFather</strong> y envía <code>/newbot</code>.</li>
+          <li>Ponle nombre y un usuario que termine en <code>bot</code>.</li>
+          <li>BotFather te da un <strong>token</strong> (123456789:ABC…). Cópialo y pégalo aquí.</li>
+        </ol>
+        <form onSubmit={conectar}><label>Token del bot<input type="password" value={token} onChange={(e) => setToken(e.target.value)} required autoComplete="off" /></label><button disabled={busy}>Conectar bot</button></form></>}
+      {msg && <p className="note" role="status">{msg}</p>}
+    </section>
+    {info.bot && <section className="card"><h2>Vincular mi Telegram</h2>
+      <p className="muted">Genera un código y ábrelo en Telegram: el chat queda ligado a tu cuenta. El código vale {cod?.minutos ?? 10} minutos y se usa una sola vez.</p>
+      <div className="actions"><button onClick={codigo} disabled={busy}>Generar código</button></div>
+      {cod && <div className="note" role="status"><strong>{cod.code}</strong><div className="actions"><a className="ghost small" href={cod.url} target="_blank" rel="noreferrer">Abrir en Telegram</a></div><small>Si no abre, envía este código al bot @{info.bot}.</small></div>}
+      <h3>Chats vinculados</h3>
+      {!info.links.length && <p className="muted">Ninguno todavía.</p>}
+      <ul>{info.links.map((l) => <li key={l.chat_id}>{l.email || 'cuenta'} <button className="link" onClick={async () => { await api({ action: 'tg_unlink', tenant_id: t, chat_id: l.chat_id }).catch(() => {}); load(); }}>desvincular</button></li>)}</ul>
+    </section>}
+  </>);
 }
 
 const MODE_LABEL: Record<string, string> = { gerente: 'Asistente en la app (gerentes)', cliente: 'Chat del sitio web (clientes)' };
