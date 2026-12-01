@@ -15,7 +15,7 @@ function fakeVentrolia() {
     calls.push({ method: init.method ?? 'GET', url: u, headers, body });
     if (url.pathname === '/auth/v1/token') return body.password === 'bien' && body.email === 'ana__acme@ventor.app' ? Response.json({ access_token: 'JWT1' }) : Response.json({ error: 'x' }, { status: 400 });
     if (headers.authorization !== 'Bearer JWT1') return new Response('no', { status: 401 });
-    if (url.pathname === '/rest/v1/vt_empresas') return Response.json(url.searchParams.get('codigo') === 'eq.acme' ? [{ id: 'E1' }] : []);
+    if (url.pathname === '/rest/v1/rpc/vt_mi_contexto') return init.method === 'POST' ? Response.json(headers.authorization === 'Bearer JWT1' && body !== undefined ? { empresa: { id: 'E1', activa: true }, rol: 'admin' } : null) : new Response('no', { status: 405 });
     if (url.pathname === '/rest/v1/vt_datos') {
       if (url.searchParams.get('empresa_id') !== 'eq.E1') return Response.json([]);
       const col = (url.searchParams.get('coleccion') ?? '').replace('eq.', ''); const all = datos[col] ?? [];
@@ -29,7 +29,7 @@ function fakeVentrolia() {
 const creds = { codigo: ' ACME ', usuario: 'Ana', password: 'bien' };
 
 describe('receta de Ventrolia (simulada)', () => {
-  it('la receta incluida es válida', () => { expect(() => validarReceta(VENTROLIA)).not.toThrow(); });
+  it('la receta incluida es válida', () => { expect(() => validarReceta(VENTROLIA, { permitirPost: true })).not.toThrow(); expect(() => validarReceta(VENTROLIA)).toThrow(/sólo se permiten consultas GET/); });
   it('conecta, descubre colecciones con datos y oculta campos sensibles', async () => {
     const { fetcher, calls } = fakeVentrolia(); const s = new RestDocSource(VENTROLIA, creds, fetcher);
     expect((await s.ping()).detail).toMatch(/Ventrolia/);
@@ -37,8 +37,8 @@ describe('receta de Ventrolia (simulada)', () => {
     expect(cat.map((c) => c.name).sort()).toEqual(['clientes', 'ventas_hist']);
     const v = cat.find((c) => c.name === 'ventas_hist')!; expect(v.fields.map((f) => f.name)).toEqual(['_id', 'folio', 'total', 'fecha', 'cliente']); expect(v.fields.find((f) => f.name === 'total')!.type).toBe('numero'); expect(v.fields.find((f) => f.name === 'fecha')!.type).toBe('fecha');
     expect(JSON.stringify(cat)).not.toMatch(/secreto|token_acceso|password/);
-    // Sólo lectura: el único POST es el inicio de sesión; la llave pública va en cada petición; el correo se arma en minúsculas.
-    expect(calls.filter((c) => c.method !== 'GET').map((c) => c.url)).toEqual([expect.stringContaining('/auth/v1/token')]);
+    // Sólo lectura: los únicos POST son el inicio de sesión y la consulta de contexto (vt_mi_contexto, como la app); la llave pública va en cada petición; el correo se arma en minúsculas.
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => c.url)).toEqual([expect.stringContaining('/auth/v1/token'), expect.stringContaining('/rest/v1/rpc/vt_mi_contexto')]);
     expect(calls.every((c) => c.headers.apikey?.startsWith('sb_publishable_'))).toBe(true);
     expect(calls[0].body.email).toBe('ana__acme@ventor.app');
   });
@@ -68,7 +68,7 @@ describe('recetas: validación y plantillas', () => {
   });
   it('rechaza recetas inseguras: http, localhost, encabezado Authorization, rutas con .., variables sin definir', () => {
     const ok = JSON.parse(JSON.stringify(VENTROLIA));
-    const mal = (f: (r: any) => void) => { const r = JSON.parse(JSON.stringify(ok)); f(r); return () => validarReceta(r); };
+    const mal = (f: (r: any) => void) => { const r = JSON.parse(JSON.stringify(ok)); f(r); return () => validarReceta(r, { permitirPost: true }); };
     expect(mal((r) => { r.base_url = 'http://x.com'; })).toThrow(/https/);
     expect(mal((r) => { r.base_url = 'https://localhost'; })).toThrow();
     expect(mal((r) => { r.encabezados = { Authorization: 'Bearer x' }; })).toThrow(/Encabezado/);

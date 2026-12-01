@@ -18,7 +18,8 @@ export interface Receta {
   /** `formulario`: cuerpo application/x-www-form-urlencoded (OAuth). `base_url`: servidor de inicio de sesión distinto. `cookie`: la sesión viaja como cookie con ese nombre (SAP); si no, como Bearer. */
   login?: { ruta: string; query?: Record<string, string>; cuerpo: Record<string, string>; token_ruta: string; formulario?: boolean; base_url?: string; cookie?: string };
   /** Peticiones previas para obtener variables (p. ej. el id de la empresa). */
-  contexto?: { ruta: string; guardar: Record<string, string> }[];
+  /** `metodo: 'POST'` (cuerpo vacío) sólo en recetas incluidas: algunas APIs entregan el contexto con una función de lectura (p. ej. un RPC). */
+  contexto?: { ruta: string; guardar: Record<string, string>; metodo?: 'POST' }[];
   colecciones: string[];
   etiquetas?: Record<string, string>; descripciones?: Record<string, string>;
   /** `filas_ruta`: dónde está la lista en la respuesta (p. ej. "value"). `encabezados`: fijos y públicos. `hasta_vacio`: avanzar por lo recibido hasta una página vacía (servidores que limitan el tamaño de página). */
@@ -38,7 +39,7 @@ export function plantilla(s: string, vars: Record<string, string>, url: boolean)
 
 const NAME = /^[a-z0-9_]{1,64}$/i;
 const relPath = (p: unknown, w: string): string => { if (typeof p !== 'string' || !p.startsWith('/') || p.startsWith('//') || p.includes('..') || /[\s\\]/.test(p.replace(/\{\{[^}]*\}\}/g, ''))) throw new Error(`${w}: la ruta debe empezar con "/" y no llevar espacios.`); return p; };
-export function validarReceta(raw: unknown): Receta {
+export function validarReceta(raw: unknown, o: { permitirPost?: boolean } = {}): Receta {
   const r = raw as any; if (!r || typeof r !== 'object') throw new Error('Receta inválida.');
   if (typeof r.id !== 'string' || !NAME.test(r.id)) throw new Error('La receta necesita un "id" corto (letras, números o _).');
   const out: Receta = { id: r.id, nombre: String(r.nombre ?? r.id).slice(0, 80), credenciales: [], colecciones: [], leer: { ruta: '', tamano_pagina: 0, max_filas: 0, muestra: 0 } };
@@ -56,7 +57,7 @@ export function validarReceta(raw: unknown): Receta {
     if (r.login.base_url) { const lb = assertSafeUrl(String(r.login.base_url).trim()); out.login.base_url = lb.origin; }
     if (r.login.cookie) { if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(r.login.cookie))) throw new Error('login: nombre de cookie inválido.'); out.login.cookie = r.login.cookie; }
   }
-  if (r.contexto) { if (!Array.isArray(r.contexto) || r.contexto.length > 4) throw new Error('contexto inválido (máx. 4).'); out.contexto = r.contexto.map((c: any) => { for (const [k, p] of Object.entries<any>(c.guardar ?? {})) { if (!NAME.test(k) || typeof p !== 'string') throw new Error('contexto: variable inválida.'); vars.add(k); } return { ruta: relPath(c.ruta, 'contexto'), guardar: c.guardar }; }); }
+  if (r.contexto) { if (!Array.isArray(r.contexto) || r.contexto.length > 4) throw new Error('contexto inválido (máx. 4).'); out.contexto = r.contexto.map((c: any) => { for (const [k, p] of Object.entries<any>(c.guardar ?? {})) { if (!NAME.test(k) || typeof p !== 'string') throw new Error('contexto: variable inválida.'); vars.add(k); } if (c.metodo != null && (c.metodo !== 'POST' || !o.permitirPost)) throw new Error('contexto: sólo se permiten consultas GET en recetas propias.'); return { ruta: relPath(c.ruta, 'contexto'), guardar: c.guardar, ...(c.metodo ? { metodo: 'POST' as const } : {}) }; }); }
   if (!Array.isArray(r.colecciones) || !r.colecciones.length || r.colecciones.length > 300 || !r.colecciones.every((c: any) => NAME.test(String(c)))) throw new Error('La receta debe listar sus colecciones (1 a 300, nombres simples).');
   out.colecciones = r.colecciones; out.etiquetas = r.etiquetas; out.descripciones = r.descripciones;
   const l = r.leer; if (!l) throw new Error('Falta "leer".');
@@ -131,7 +132,7 @@ export class RestDocSource implements DataSource {
       this.token = t;
     }
     for (const c of this.r.contexto ?? []) {
-      const j = await this.http(plantilla(c.ruta, vars, true));
+      const j = await this.http(plantilla(c.ruta, vars, true), c.metodo === 'POST' ? { method: 'POST', body: {} } : {});
       for (const [k, p] of Object.entries(c.guardar)) { const v = getPath(j, p); if (v == null || v === '') throw new Error('No se encontró la empresa con esos datos. Revisa el código de empresa.'); vars[k] = String(v); }
     }
     this.ctx = vars; this.ready = true;
