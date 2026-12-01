@@ -305,3 +305,15 @@ describe('envío del agente local (BD)', () => {
     await expect(asRole(db, 'service_role', "insert into ingest_tokens(tenant_id,token_hash,hint) values ($1,'h1','x')", [tB])).rejects.toThrow(); // huella única
   });
 });
+
+describe('Telegram (BD)', () => {
+  it('canales aceptan telegram; las tablas del bot no son accesibles a usuarios', async () => {
+    await asRole(db, 'service_role', "insert into conversations(tenant_id,mode,channel) values ($1,'gerente','telegram')", [tA]);
+    await asRole(db, 'service_role', "insert into telegram_bots(tenant_id,token_enc,bot_username,webhook_secret) values ($1,'v1.x','mi_bot','" + 'a'.repeat(40) + "')", [tA]);
+    await asRole(db, 'service_role', "insert into telegram_links(tenant_id,chat_id,user_id) values ($1,123456789012,$2)", [tA, u.admA]);
+    await asRole(db, 'service_role', "insert into telegram_codes(code,tenant_id,user_id,expires_at) values ('ABCD2345',$1,$2,now())", [tA, u.admA]);
+    for (const t of ['telegram_bots', 'telegram_links', 'telegram_codes', 'telegram_processed']) { await expect(as(db, u.admA, `select * from ${t}`)).rejects.toThrow(); await expect(asRole(db, 'anon', `select * from ${t}`)).rejects.toThrow(); }
+    await expect(asRole(db, 'service_role', "insert into telegram_codes(code,tenant_id,user_id,expires_at) values ('abc',$1,$2,now())", [tA, u.admA])).rejects.toThrow();
+    await expect(asRole(db, 'service_role', "insert into telegram_bots(tenant_id,token_enc,bot_username,webhook_secret) values ($1,'v1.x','otro_bot','" + 'a'.repeat(40) + "')", [tB])).rejects.toThrow(); // secreto único
+  });
+});

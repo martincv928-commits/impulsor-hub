@@ -15,6 +15,7 @@ import { RestDocSource, validarReceta, type Receta } from '../_shared/universal/
 import { RECETAS } from '../_shared/universal/recetas.ts';
 import type { CollectionInfo, DataSource, FetchResult, Row } from '../_shared/universal/types.ts';
 import { IngestSource, MAX_COLECCIONES, MAX_FILAS_COLECCION, MAX_LOTE_BYTES, validarLote, type IngestStore } from '../_shared/universal/ingest.ts';
+import { codigoDe, generarCodigo, generarSecreto, parseUpdate, TelegramClient } from '../_shared/telegram.ts';
 import { buildSystemPrompt, findForbidden, REFUSAL, type Settings } from '../_shared/prompt.ts';
 import { buildReport } from '../_shared/reports.ts';
 import { WIDGET_JS } from '../_shared/widget.ts';
@@ -139,7 +140,7 @@ async function escanear(tenant: string): Promise<CollectionInfo[]> {
   return cols;
 }
 
-interface Turn { tenant: string; mode: Mode; channel: 'app' | 'web' | 'whatsapp'; user: string | null; text: string; convId: string | null; reuseHours?: number }
+interface Turn { tenant: string; mode: Mode; channel: 'app' | 'web' | 'whatsapp' | 'telegram'; user: string | null; text: string; convId: string | null; reuseHours?: number }
 
 /** Una vuelta de conversación (compartida por la app, el widget web y WhatsApp). */
 async function converse(a: Turn) {
@@ -287,6 +288,50 @@ async function handleWhatsApp(m: { wamid: string; from: string; phoneNumberId: s
   } catch (e) {
     await sb.from('whatsapp_processed').delete().eq('wamid', m.wamid); // permite que el reintento de Meta vuelva a intentarlo
     throw e;
+  }
+}
+
+// ---- Telegram: un bot por empresa; sólo chats vinculados con código (modo Gerente). NO PROBADO contra Telegram real. ----
+async function telegramWebhook(req: Request): Promise<Response> {
+  if (req.method !== 'POST') return new Response('forbidden', { status: 403 });
+  const secret = req.headers.get('x-telegram-bot-api-secret-token') ?? '';
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) return new Response('forbidden', { status: 403 });
+  const { data: bot } = await sb.from('telegram_bots').select('tenant_id, token_enc').eq('webhook_secret', secret).maybeSingle();
+  if (!bot) return new Response('forbidden', { status: 403 });
+  let upd: unknown; try { upd = await req.json(); } catch { return new Response('bad json', { status: 400 }); }
+  const work = handleTelegram(bot, upd).catch((e) => console.error('telegram error', e instanceof Error ? e.message : e));
+  const rt = (globalThis as any).EdgeRuntime; if (rt?.waitUntil) rt.waitUntil(work); else await work;
+  return new Response('ok', { status: 200 }); // siempre 200: si no, Telegram reintenta
+}
+async function handleTelegram(bot: { tenant_id: string; token_enc: string }, upd: unknown) {
+  const m = parseUpdate(upd); if (!m) return;
+  const tenant = bot.tenant_id; const tg = new TelegramClient(await decryptSecret(bot.token_enc, await encKey(), tenant));
+  const { error: dup } = await sb.from('telegram_processed').insert({ tenant_id: tenant, update_id: m.updateId });
+  if (dup) { if (dup.code === '23505') return; throw new Error('dedupe: ' + dup.message); }
+  const say = (t: string) => tg.sendMessage(m.chatId, t);
+  try {
+    const code = m.isText ? codigoDe(m.text) : null;
+    if (code) {
+      const { data: c } = await sb.from('telegram_codes').select('user_id, expires_at').eq('code', code).eq('tenant_id', tenant).maybeSingle();
+      if (!c || new Date(c.expires_at).getTime() < Date.now()) { await say('Ese código no existe o ya venció. Genera uno nuevo en Mirador → Configuración → Telegram.'); return; }
+      const role = await roleOf(tenant, c.user_id); if (role !== 'admin' && role !== 'gerente') { await say('Esa cuenta no tiene permiso para consultar.'); return; }
+      await sb.from('telegram_links').upsert({ tenant_id: tenant, chat_id: m.chatId, user_id: c.user_id });
+      await sb.from('telegram_codes').delete().eq('code', code);
+      await audit(tenant, c.user_id, 'tg_linked', {});
+      await say('✔ Listo, este chat quedó vinculado a Mirador. Pregúntame lo que quieras de tu negocio, por ejemplo: "¿cuánto vendí este mes?"'); return;
+    }
+    const { data: link } = await sb.from('telegram_links').select('user_id').eq('tenant_id', tenant).eq('chat_id', m.chatId).maybeSingle();
+    if (!link) { await say('Este chat aún no está vinculado a Mirador. Entra a Mirador → Configuración → Telegram, genera un código y envíamelo aquí.'); return; }
+    const role = await roleOf(tenant, link.user_id); if (role !== 'admin' && role !== 'gerente') { await say('Tu cuenta ya no tiene permiso para consultar.'); return; }
+    if (!m.isText || !m.text.trim()) { await say('Por ahora sólo puedo leer mensajes de texto.'); return; }
+    if (/^\/(start|ayuda|help)\b/i.test(m.text)) { await say('Soy Mirador. Pregúntame por ventas, cobranza, inventario o pide un reporte en PDF o Excel. Sólo consulto: nunca modifico nada.'); return; }
+    await tg.sendChatAction(m.chatId);
+    const r = await converse({ tenant, mode: 'gerente', channel: 'telegram', user: link.user_id, text: m.text.trim().slice(0, LIMITS.gerenteMsg), convId: null, reuseHours: 12 });
+    for (const part of splitMessage(r.reply)) await say(part);
+    for (const att of r.attachments) await tg.sendDocument(m.chatId, att);
+  } catch (e) {
+    console.error('telegram turn', e instanceof Error ? e.message.slice(0, 120) : e);
+    await say('No pude responder en este momento. Intenta de nuevo en unos minutos.').catch(() => {});
   }
 }
 
@@ -478,6 +523,46 @@ async function route(req: Request, origin: string | null) {
       await audit(tenant, user, 'catalog_updated', { collection: col });
       return { ok: true };
     }
+    case 'tg_save': {
+      const { tenant, user } = await requireAdmin(req, body.tenant_id);
+      const token = String(body.token ?? '').trim(); if (!/^[0-9]{5,15}:[A-Za-z0-9_-]{30,60}$/.test(token)) throw new HttpError(400, 'Ese no parece un token de bot (se ve como 123456789:ABC...). Cópialo de @BotFather.');
+      const tg = new TelegramClient(token); let me; try { me = await tg.getMe(); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'No se pudo verificar el bot'); }
+      if (!/^[A-Za-z0-9_]{3,64}$/.test(me.username ?? '')) throw new HttpError(400, 'El bot no tiene nombre de usuario válido.');
+      const secret = generarSecreto();
+      try { await tg.setWebhook(`${env('SUPABASE_URL')}/functions/v1/api/telegram`, secret); } catch (e) { throw new HttpError(400, e instanceof Error ? e.message : 'No se pudo conectar el bot'); }
+      const { error } = await sb.from('telegram_bots').upsert({ tenant_id: tenant, token_enc: await encryptSecret(token, await encKey(), tenant), bot_username: me.username, webhook_secret: secret });
+      if (error) throw new HttpError(500, 'No se pudo guardar');
+      await audit(tenant, user, 'tg_saved', { bot: me.username });
+      return { ok: true, bot: me.username };
+    }
+    case 'tg_code': {
+      const tenant = typeof body.tenant_id === 'string' ? body.tenant_id : ''; if (!tenant) throw new HttpError(400, 'Falta tenant_id');
+      const user = await userFrom(req); const role = await roleOf(tenant, user); if (role !== 'admin' && role !== 'gerente') throw new HttpError(403, 'Sin permiso');
+      const { data: bot } = await sb.from('telegram_bots').select('bot_username').eq('tenant_id', tenant).maybeSingle(); if (!bot) throw new HttpError(400, 'Primero conecta el bot de tu empresa (el administrador).');
+      await sb.from('telegram_codes').delete().eq('tenant_id', tenant).eq('user_id', user);
+      const code = generarCodigo(); const { error } = await sb.from('telegram_codes').insert({ code, tenant_id: tenant, user_id: user, expires_at: new Date(Date.now() + 10 * 60_000).toISOString() });
+      if (error) throw new HttpError(500, 'No se pudo crear el código');
+      return { ok: true, code, bot: bot.bot_username, url: `https://t.me/${bot.bot_username}?start=${code}`, minutos: 10 };
+    }
+    case 'tg_info': {
+      const { tenant } = await requireAdmin(req, body.tenant_id);
+      const { data: bot } = await sb.from('telegram_bots').select('bot_username').eq('tenant_id', tenant).maybeSingle();
+      const { data: ls } = await sb.from('telegram_links').select('chat_id, user_id, created_at').eq('tenant_id', tenant);
+      const links = []; for (const l of ls ?? []) { const { data: u } = await sb.auth.admin.getUserById(l.user_id); links.push({ chat_id: String(l.chat_id), email: u?.user?.email ?? '', created_at: l.created_at }); }
+      return { ok: true, bot: bot?.bot_username ?? null, links };
+    }
+    case 'tg_unlink': {
+      const { tenant, user } = await requireAdmin(req, body.tenant_id);
+      if (!/^-?\d{1,15}$/.test(String(body.chat_id ?? ''))) throw new HttpError(400, 'Chat inválido');
+      await sb.from('telegram_links').delete().eq('tenant_id', tenant).eq('chat_id', body.chat_id); await audit(tenant, user, 'tg_unlinked', {}); return { ok: true };
+    }
+    case 'tg_remove': {
+      const { tenant, user } = await requireAdmin(req, body.tenant_id);
+      const { data: bot } = await sb.from('telegram_bots').select('token_enc').eq('tenant_id', tenant).maybeSingle();
+      if (bot) { try { await new TelegramClient(await decryptSecret(bot.token_enc, await encKey(), tenant)).deleteWebhook(); } catch { /* el bot ya no responde: se borra igual */ } }
+      await sb.from('telegram_links').delete().eq('tenant_id', tenant); await sb.from('telegram_codes').delete().eq('tenant_id', tenant); await sb.from('telegram_bots').delete().eq('tenant_id', tenant);
+      await audit(tenant, user, 'tg_removed', {}); return { ok: true };
+    }
     case 'ingest_token': {
       const { tenant, user } = await requireAdmin(req, body.tenant_id);
       const { data: cur } = await sb.from('erp_sources').select('type').eq('tenant_id', tenant).maybeSingle();
@@ -551,6 +636,7 @@ Deno.serve(async (req) => {
     return new Response(WIDGET_JS, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'public, max-age=300', 'access-control-allow-origin': '*' } });
   }
   if (path.endsWith('/whatsapp')) return whatsappWebhook(req);
+  if (path.endsWith('/telegram')) return telegramWebhook(req);
   try {
     const out = await route(req, origin);
     return Response.json(out, { headers: cors(origin) });
