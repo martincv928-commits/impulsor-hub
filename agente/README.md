@@ -87,3 +87,9 @@ El código y las pruebas existen, pero la pestaña está oculta (`VITE_FEATURE_W
 - WhatsApp no se ha probado con Meta real. Audios no soportados.
 - El dominio autorizado del widget se valida por `Origin` (un cliente que no sea navegador puede falsificarlo); por eso el modo Cliente no toca datos privados y tiene límites de uso.
 - El nombre **Mirador** (de Impulsor Hub) no tiene verificación de disponibilidad comercial. Identidad y guía visual en `brand/` y `src/brand.ts`.
+
+## Conectores fijos y agente local
+- **Fijos** (receta incluida, ver `supabase/functions/_shared/universal/recetas.ts`): Odoo, Ventrolia, **SAP Business One** (Service Layer, cookie B1SESSION), **Dynamics 365 Business Central** (API v2.0, OAuth client-credentials), y **CONTPAQi** por **agente local**. Más la conexión general (API REST, archivos, SQL Server por agente).
+- SAP B1 y Business Central están probados sólo contra servidores SIMULADOS. Requisitos reales: SAP necesita el Service Layer accesible por internet con certificado válido; Business Central necesita una aplicación de Microsoft Entra dada de alta en Business Central.
+- **Agente local** (`agente-local/`): programa Node de sólo lectura que lee SQL Server con SELECT y envía copias a Mirador (`ingest_put`, llave `mir_…` guardada como huella). Los datos NO son en vivo. No se asume ningún esquema de CONTPAQi: las tablas llegan con sus nombres reales y el administrador/chat las describe.
+- Recetas propias: `servidor_de` (servidor por cliente), `login.formulario`/`base_url`/`cookie`, `leer.filas_ruta`/`encabezados`/`hasta_vacio`.

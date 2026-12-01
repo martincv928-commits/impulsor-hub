@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react';
-import { api, supabase } from './supabase';
+import { api, API_URL, supabase } from './supabase';
+import { RECETAS } from '../supabase/functions/_shared/universal/recetas';
 import { DATASETS, DATASET_KEYS, type DatasetKey } from '../supabase/functions/_shared/mapping';
 
-type SrcType = 'odoo' | 'ventrolia' | 'generic_rest' | 'files';
+type SrcType = 'odoo' | 'ventrolia' | 'sap_b1' | 'business_central' | 'contpaqi' | 'sql' | 'generic_rest' | 'files';
 /** Clave que ve la pantalla: las fuentes universales se identifican por su receta (p. ej. ventrolia). */
-const keyOf = (r: any): string | undefined => (r ? (r.type === 'universal' ? r.config?.recipe ?? 'universal' : r.type) : undefined);
+const keyOf = (r: any): string | undefined => (r ? (r.type === 'universal' ? r.config?.recipe ?? 'universal' : r.type === 'agente_local' ? r.config?.sistema ?? 'sql' : r.type) : undefined);
 const TYPES: [SrcType, string, string][] = [
   ['odoo', 'Odoo', 'Conexión directa a tu Odoo.'],
   ['ventrolia', 'Ventrolia', 'Con código de empresa, usuario y contraseña. Mirador ve todos tus datos y arma los reportes que pidas.'],
+  ['sap_b1', 'SAP Business One', 'Con el Service Layer de tu SAP (servidor, base, usuario y contraseña).'],
+  ['business_central', 'Dynamics 365 Business Central', 'Con una aplicación registrada en Microsoft Entra (sólo lectura).'],
+  ['contpaqi', 'CONTPAQi', 'Corre en tu computadora: un programa pequeño de sólo lectura envía copia de tus datos.'],
+  ['sql', 'Otro sistema con SQL Server', 'Mismo programa de sólo lectura para cualquier sistema que use SQL Server (Aspel SAE, etc.).'],
   ['generic_rest', 'API de mi sistema', 'Cualquier sistema con API REST. Sólo lectura.'],
   ['files', 'Archivos Excel / CSV', 'Cargas reportes exportados de tu sistema.'],
 ];
-const LABEL: Record<string, string> = { odoo: 'Odoo', ventrolia: 'Ventrolia', generic_rest: 'API de mi sistema', files: 'Archivos' };
+const LABEL: Record<string, string> = { odoo: 'Odoo', ventrolia: 'Ventrolia', sap_b1: 'SAP Business One', business_central: 'Business Central', contpaqi: 'CONTPAQi', sql: 'SQL Server', generic_rest: 'API de mi sistema', files: 'Archivos' };
 /** Pide confirmación si guardar va a reemplazar una fuente distinta ya conectada (se pierde su configuración y llave). */
 const okReplace = (current: string | undefined, next: SrcType) => !current || current === next || confirm(`Esto reemplaza tu fuente actual (${LABEL[current] ?? current}) por ${LABEL[next]}. Se borra su configuración y su llave. ¿Continuar?`);
 const useMsg = () => { const [m, set] = useState(''); return [m, (x: string) => { set(x); setTimeout(() => set(''), 9000); }] as const; };
@@ -36,7 +41,8 @@ export default function Datos({ t }: { t: string }) {
     </section>
     {type === 'odoo' && <OdooForm t={t} src={same} current={cur} onSaved={load} />}
     {type === 'generic_rest' && <GenericForm t={t} src={same} current={cur} onSaved={load} />}
-    {type === 'ventrolia' && <UniversalForm t={t} recipe="ventrolia" name="Ventrolia" src={same} current={cur} onSaved={load} />}
+    {(type === 'ventrolia' || type === 'sap_b1' || type === 'business_central') && <UniversalForm key={type} t={t} recipe={type} name={LABEL[type]} src={same} current={cur} onSaved={load} />}
+    {(type === 'contpaqi' || type === 'sql') && <AgenteLocal key={type} t={t} sistema={type} name={LABEL[type]} src={same} current={cur} onSaved={load} />}
     {type === 'files' && <FilesPanel t={t} active={src?.type === 'files'} current={cur} onSaved={load} />}
   </>);
 }
@@ -220,15 +226,8 @@ function FilesPanel({ t, active, current, onSaved }: { t: string; active: boolea
 }
 
 // ───────── Sistemas conectados por receta (Ventrolia y los que se agreguen) ─────────
-const RECIPE_FIELDS: Record<string, { clave: string; etiqueta: string; secreto?: boolean; ayuda?: string }[]> = {
-  ventrolia: [
-    { clave: 'codigo', etiqueta: 'Código de empresa' },
-    { clave: 'usuario', etiqueta: 'Usuario', ayuda: 'Recomendado: crea en Ventrolia un usuario sólo para Mirador, con el rol más bajo y SIN verificación en dos pasos.' },
-    { clave: 'password', etiqueta: 'Contraseña', secreto: true },
-  ],
-};
 function UniversalForm({ t, recipe, name, src, current, onSaved }: { t: string; recipe: string; name: string; src: any; current?: string; onSaved: () => void }) {
-  const fields = RECIPE_FIELDS[recipe] ?? [];
+  const fields = RECETAS[recipe]?.credenciales ?? [];
   const [f, setF] = useState<Record<string, string>>({});
   const [msg, say] = useMsg(); const [busy, setBusy] = useState(false);
   const [found, setFound] = useState<{ nombre: string; etiqueta: string; filas: number }[] | null>(null);
@@ -271,4 +270,44 @@ function Catalogo({ t, rescan, busy }: { t: string; rescan: () => void; busy: bo
     </div>))}
     {msg && <p className="note" role="alert">{msg}</p>}
   </section>);
+}
+
+// ───────── Agente local (CONTPAQi y otros sistemas con SQL Server en la computadora del cliente) ─────────
+function AgenteLocal({ t, sistema, name, src, current, onSaved }: { t: string; sistema: string; name: string; src: any; current?: string; onSaved: () => void }) {
+  const [msg, say] = useMsg(); const [busy, setBusy] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [info, setInfo] = useState<{ hint: string | null; tablas: { collection: string; row_count: number; truncated: boolean; pushed_at: string }[] } | null>(null);
+  const loadInfo = () => { if (src) api<any>({ action: 'ingest_info', tenant_id: t }).then((r) => setInfo(r)).catch(() => {}); };
+  useEffect(() => { loadInfo(); }, [t, src]);
+  async function crear() {
+    if (!okReplace(current, sistema as SrcType)) return; setBusy(true);
+    try { const r = await api<{ detail: string; token: string | null }>({ action: 'source_save', tenant_id: t, type: 'agente_local', sistema }); setToken(r.token); say('✔ ' + r.detail); onSaved(); } catch (e) { say((e as Error).message); } setBusy(false);
+  }
+  async function nueva() {
+    if (!confirm('La llave anterior dejará de funcionar y tendrás que ponerle la nueva al agente. ¿Continuar?')) return; setBusy(true);
+    try { const r = await api<{ token: string }>({ action: 'ingest_token', tenant_id: t }); setToken(r.token); loadInfo(); } catch (e) { say((e as Error).message); } setBusy(false);
+  }
+  async function revisar() { setBusy(true); say('Revisando lo que llegó…'); try { const r = await api<{ ok: boolean; detail: string }>({ action: 'erp_test', tenant_id: t }); say((r.ok ? '✔ ' : '✖ ') + r.detail); onSaved(); loadInfo(); } catch (e) { say((e as Error).message); } setBusy(false); }
+  const copy = (x: string) => navigator.clipboard?.writeText(x).then(() => say('Copiado.'), () => say('Mantén presionado para copiar.'));
+  return (<>
+    <section className="card"><h2>{name} · agente local · sólo lectura</h2>
+      <p className="muted">{name} vive en una computadora de tu oficina, así que Mirador no puede entrar a ella. Un programa pequeño (el <strong>agente</strong>) corre ahí, <strong>lee tu base de SQL Server sólo con SELECT</strong> y envía una copia a Mirador. Nunca escribe en tu base ni manda columnas con contraseñas o llaves. Los datos reflejan <strong>la última vez que corrió el agente</strong>, no son en vivo.</p>
+      {!src && <button onClick={crear} disabled={busy}>Crear conexión y obtener mi llave</button>}
+      {src && <>
+        {token ? <div className="note" role="status"><strong>Tu llave (se muestra una sola vez):</strong><br /><code style={{ wordBreak: 'break-all' }}>{token}</code><div className="actions"><button type="button" className="ghost small" onClick={() => copy(token)}>Copiar llave</button></div></div>
+          : <p className="muted">Llave activa {info?.hint ?? ''}. Si la perdiste, crea una nueva.</p>}
+        <p className="muted"><strong>Dirección del servidor para el agente:</strong></p>
+        <p><code style={{ wordBreak: 'break-all' }}>{API_URL}</code> <button type="button" className="ghost small" onClick={() => copy(API_URL)}>Copiar</button></p>
+        <ol className="muted">
+          <li>Pide a quien administre tu SQL Server un usuario <strong>sólo de lectura</strong> (rol db_datareader).</li>
+          <li>Instala el agente en esa computadora siguiendo el LEEME de <code>agente/agente-local</code> en el repositorio de Impulsor Hub (necesita Node.js y el archivo config.json con la dirección y la llave de arriba).</li>
+          <li>Ejecútalo (y prográmalo, p. ej. cada noche). Luego pulsa “Revisar datos recibidos”.</li>
+        </ol>
+        <div className="actions"><button onClick={revisar} disabled={busy}>Revisar datos recibidos</button><button type="button" className="ghost" onClick={nueva} disabled={busy}>Crear llave nueva</button></div>
+        {info && <p className="muted">{info.tablas.length ? `Han llegado ${info.tablas.length} tablas; el último envío fue ${info.tablas.map((x) => x.pushed_at).sort().pop()!.slice(0, 16).replace('T', ' ')} UTC.` : 'Aún no ha llegado nada.'}</p>}
+      </>}
+      {msg && <p className="note" role="status">{msg}</p>}
+    </section>
+    {src && <Catalogo t={t} rescan={revisar} busy={busy} />}
+  </>);
 }

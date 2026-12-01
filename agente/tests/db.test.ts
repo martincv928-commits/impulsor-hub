@@ -290,3 +290,18 @@ describe('catálogo de fuente universal (BD)', () => {
     await expect(asRole(db, 'service_role', "update erp_sources set type = 'otro' where tenant_id = $1", [tB])).rejects.toThrow();
   });
 });
+
+describe('envío del agente local (BD)', () => {
+  it('erp_sources acepta "agente_local"; las tablas de envío no son accesibles a usuarios ni anónimos', async () => {
+    await asRole(db, 'service_role', "update erp_sources set type = 'agente_local' where tenant_id = $1", [tB]);
+    await asRole(db, 'service_role', "insert into ingest_tokens(tenant_id,token_hash,hint) values ($1,'h1','…abcd')", [tA]);
+    await asRole(db, 'service_role', "insert into ingest_meta(tenant_id,collection,row_count,complete) values ($1,'admClientes',1,true)", [tA]);
+    await asRole(db, 'service_role', "insert into ingest_rows(tenant_id,collection,data) values ($1,'admClientes','{\"n\":1}')", [tA]);
+    for (const t of ['ingest_tokens', 'ingest_meta', 'ingest_rows']) {
+      await expect(as(db, u.admA, `select * from ${t}`)).rejects.toThrow();
+      await expect(asRole(db, 'anon', `select * from ${t}`)).rejects.toThrow();
+    }
+    await expect(asRole(db, 'service_role', "insert into ingest_meta(tenant_id,collection) values ($1,'mala tabla!')", [tA])).rejects.toThrow();
+    await expect(asRole(db, 'service_role', "insert into ingest_tokens(tenant_id,token_hash,hint) values ($1,'h1','x')", [tB])).rejects.toThrow(); // huella única
+  });
+});
