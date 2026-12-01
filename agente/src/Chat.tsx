@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { api, supabase } from './supabase';
 
 interface Att { filename: string; mime: string; base64: string }
 interface Msg { role: 'user' | 'assistant'; text: string; atts?: Att[]; error?: boolean }
 
-function download(a: Att) {
+/** En la app (Android) los enlaces blob no se descargan: se guarda el archivo y se abre el menú de compartir (guardar, Drive, WhatsApp…). En el navegador, descarga normal. */
+async function download(a: Att) {
+  const name = a.filename.replace(/[^A-Za-z0-9._-]/g, '_');
+  if (Capacitor.isNativePlatform()) {
+    const w = await Filesystem.writeFile({ path: name, data: a.base64, directory: Directory.Cache });
+    await Share.share({ title: name, files: [w.uri], dialogTitle: 'Guardar o enviar el reporte' });
+    return;
+  }
   const bin = atob(a.base64); const u = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
   const url = URL.createObjectURL(new Blob([u], { type: a.mime }));
-  const l = document.createElement('a'); l.href = url; l.download = a.filename; l.click();
+  const l = document.createElement('a'); l.href = url; l.download = name; l.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
@@ -47,7 +57,7 @@ export default function Chat({ tenantId, isAdmin, goConfig }: { tenantId: string
         )}
         {msgs.map((m, i) => (
           <div key={i} className={'msg ' + m.role + (m.error ? ' err' : '')}>{m.text}
-            {m.atts?.map((a) => <button key={a.filename} className="att" onClick={() => download(a)}>⬇ {a.filename}</button>)}
+            {m.atts?.map((a) => <button key={a.filename} className="att" onClick={() => download(a).catch((e) => { if (!/cancel/i.test(String(e?.message ?? e))) alert('No se pudo guardar el archivo: ' + (e?.message ?? e)); })}>⬇ {a.filename}</button>)}
           </div>
         ))}
         {busy && <div className="msg assistant typing" aria-label="Consultando"><span /><span /><span /></div>}
