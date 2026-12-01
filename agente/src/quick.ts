@@ -45,3 +45,17 @@ export async function abrirFlotante(): Promise<string> {
   const w = window.open(url, 'mirador-mini', 'popup,width=380,height=580');
   return w ? 'Ventana abierta. Puedes acomodarla donde quieras.' : 'Tu navegador bloqueó la ventana. Permite las ventanas emergentes de este sitio.';
 }
+
+// Palabra de activación: servicio nativo que espera oír "Mirador" con la pantalla apagada o la app cerrada.
+interface EstadoEscucha { activo: boolean; sobre: boolean; bateria: boolean }
+const Escucha = registerPlugin<{ activar(): Promise<EstadoEscucha>; desactivar(): Promise<EstadoEscucha>; estado(): Promise<EstadoEscucha>; pedirSobre(): Promise<void>; pedirBateria(): Promise<void> }>('Escucha');
+export async function escuchaActiva(): Promise<boolean> { try { return (await Escucha.estado()).activo; } catch { return false; } }
+export async function activarEscucha(): Promise<string> {
+  try {
+    const r = await Escucha.activar();
+    if (!r.sobre) { await Escucha.pedirSobre(); return 'Activada. Falta un permiso: en la pantalla que se abrió, permite a Mirador "Mostrarse sobre otras apps"; así se abre solo al oírte. Luego regresa y di "Mirador".'; }
+    if (!r.bateria) { await Escucha.pedirBateria(); return 'Activada. Para que Android no la apague, acepta "Sin restricciones de batería" para Mirador. Luego di "Mirador" con la app cerrada.'; }
+    return 'Activada. Cierra la app y di "Mirador": se abrirá y te escuchará.';
+  } catch (e) { return (e as Error).message || 'No se pudo activar la palabra de activación.'; }
+}
+export async function desactivarEscucha(): Promise<void> { try { await Escucha.desactivar(); } catch { /* ya estaba apagada */ } }

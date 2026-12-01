@@ -4,7 +4,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { api, supabase } from './supabase';
 import { callar, escuchar, hablar, vozDisponible } from './voz';
-import { abrirFlotante, activarBurbuja, esAndroid, quitarBurbuja } from './quick';
+import { abrirFlotante, activarBurbuja, activarEscucha, desactivarEscucha, escuchaActiva, esAndroid, quitarBurbuja } from './quick';
 
 interface Prev { title: string; columns: string[]; rows: string[][]; total: number; summary: string[]; notes: string[]; source: string }
 interface Att { filename: string; mime: string; base64: string; preview?: Prev }
@@ -31,6 +31,8 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
   const [prev, setPrev] = useState<Att | null>(null); const [aviso, setAviso] = useState('');
   const [vozOk, setVozOk] = useState(false); const [oyendo, setOyendo] = useState(false); const [hablando, setHablando] = useState(false);
   const [vozAuto, setVozAuto] = useState(() => { try { return localStorage.getItem('mirador_voz') === '1'; } catch { return false; } });
+  const [palabra, setPalabra] = useState(false);
+  useEffect(() => { if (esAndroid()) escuchaActiva().then(setPalabra); }, []);
   const [libres, setLibres] = useState(false); const libresRef = useRef(false);
   const conv = useRef<string | null>(null); const end = useRef<HTMLDivElement>(null);
 
@@ -72,8 +74,9 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
     }
   }
   function apagarLibres() { libresRef.current = false; setLibres(false); callar(); setHablando(false); setOyendo(false); }
+  async function togglePalabra() { if (palabra) { await desactivarEscucha(); setPalabra(false); note('Palabra de activación apagada.'); } else { const m = await activarEscucha(); setPalabra(await escuchaActiva()); note(m); } }
   function toggleLibres() { if (libresRef.current) { apagarLibres(); return; } libresRef.current = true; setLibres(true); ciclo(); }
-  useEffect(() => () => { libresRef.current = false; }, []);
+  useEffect(() => { const h = () => { if (document.hidden && libresRef.current) apagarLibres(); }; document.addEventListener('visibilitychange', h); return () => { document.removeEventListener('visibilitychange', h); libresRef.current = false; }; }, []);
   const toggleVoz = () => { const n = !vozAuto; setVozAuto(n); try { localStorage.setItem('mirador_voz', n ? '1' : '0'); } catch { /* sin almacenamiento */ } if (!n) { callar(); setHablando(false); } };
   const ideas = ['¿Cuánto vendimos este mes?', 'Cuentas por cobrar vencidas', 'Reporte de ventas del mes en Excel', 'Productos con poco inventario'];
   return (
@@ -98,6 +101,7 @@ export default function Chat({ tenantId, isAdmin, goConfig, mini = false, autoMi
       {prev && <Vista a={prev} onClose={() => setPrev(null)} onDownload={() => download(prev).catch(() => {})} />}
       <div className="vozbar">
         {!mini && !esAndroid() && <button type="button" className="ghost small" onClick={() => abrirFlotante().then(note)}>🪟 Ventana flotante</button>}
+        {!mini && esAndroid() && <button type="button" className={'ghost small' + (palabra ? ' on' : '')} onClick={togglePalabra} aria-pressed={palabra}>{palabra ? '👂 “Mirador”: ACTIVA' : '👂 Palabra “Mirador”'}</button>}
         {!mini && esAndroid() && <button type="button" className="ghost small" onClick={() => activarBurbuja().then(note)}>🫧 Burbuja</button>}
         {!mini && esAndroid() && <button type="button" className="ghost small" onClick={() => quitarBurbuja().then(() => note('Burbuja quitada.'))}>✕</button>}
       </div>
