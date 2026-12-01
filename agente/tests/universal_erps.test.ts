@@ -21,7 +21,7 @@ function fakeSap() {
 const sapCreds = { servidor: 'https://sap.acme.com:50000/lo-que-sea', base: ' SBODEMO ', usuario: 'mgr', password: 'bien' };
 
 describe('SAP Business One (simulado)', () => {
-  it('las recetas incluidas son válidas', () => { for (const r of Object.values(RECETAS)) expect(() => validarReceta(r)).not.toThrow(); });
+  it('las recetas incluidas son válidas', () => { for (const r of Object.values(RECETAS)) expect(() => validarReceta(r, { permitirPost: true })).not.toThrow(); });
   it('inicia sesión con cookie, descubre sólo lo que existe (una entidad desconocida no aborta) y oculta sensibles', async () => {
     const { fetcher, calls } = fakeSap(); const s = new RestDocSource(SAP_B1, sapCreds, fetcher);
     const cat = await s.discover(); expect(cat.map((c) => c.name)).toEqual(['Orders']);
@@ -76,7 +76,7 @@ describe('Business Central (simulado)', () => {
     expect(((await new RestDocSource(BUSINESS_CENTRAL, { ...bcCreds, empresa: 'Otra' }, fetcher).ping().catch((e) => e)) as Error).message).toMatch(/empresa/);
   });
   it('recetas propias: no se puede mandar el inicio de sesión a un host inseguro', () => {
-    const r: any = JSON.parse(JSON.stringify(BUSINESS_CENTRAL)); r.login.base_url = 'http://login.example.com'; expect(() => validarReceta(r)).toThrow(/https/);
+    const r: any = JSON.parse(JSON.stringify(BUSINESS_CENTRAL)); r.login.base_url = 'http://login.example.com'; expect(() => validarReceta(r, { permitirPost: true })).toThrow(/https/);
     const r2: any = JSON.parse(JSON.stringify(SAP_B1)); r2.login.cookie = 'a;b'; expect(() => validarReceta(r2)).toThrow(/cookie/);
   });
 });
