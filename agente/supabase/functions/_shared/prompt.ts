@@ -2,7 +2,7 @@ import type { Mode } from './tools.ts';
 
 export interface Settings { company_name: string; company_profile: string; rules: string; forbidden_topics: string[]; tone: string; website_url: string; human_contact: string }
 
-export function buildSystemPrompt(mode: Mode, s: Settings, today: string, opts: { universal?: boolean } = {}): string {
+export function buildSystemPrompt(mode: Mode, s: Settings, today: string, opts: { universal?: boolean; catalog?: { name: string; label: string; description: string; fields: { name: string; type: string }[] }[] } = {}): string {
   const L: string[] = [];
   L.push(mode === 'gerente'
     ? `Eres el asistente gerencial de "${s.company_name}". Ayudas a la dirección a consultar la operación de la empresa a partir de su ERP.`
@@ -23,7 +23,12 @@ export function buildSystemPrompt(mode: Mode, s: Settings, today: string, opts: 
       '- Si una pregunta necesita varias colecciones, une por una llave que exista en ambas (revisa los campos antes).',
       '- Las cifras las calcula el sistema; repórtalas tal cual con su periodo y fuente. Si el resultado trae "notas" o "truncado", avísalo.',
       '- Si no encuentras la colección o el campo que hace falta, dilo y pregunta; no inventes.',
-      '- Si el administrador te corrige qué es una colección, usa anotar_coleccion.');
+      '- Si el administrador te corrige qué es una colección, usa anotar_coleccion.',
+      '- Respuestas cortas (máximo ~5 líneas). Haz una sola consulta por pregunta cuando se pueda y pide pocas filas (por defecto 15); si piden detalle, ofrece un reporte descargable.');
+    if (opts.catalog?.length) {
+      const L2 = opts.catalog.slice(0, 80).map((c) => `- ${c.name}${c.label && c.label !== c.name ? ` (${c.label})` : ''}: ${c.fields.slice(0, 22).map((f) => `${f.name}[${f.type === 'lista' ? 'L' : f.type[0]}]`).join(', ')}`);
+      L.push('COLECCIONES Y CAMPOS (ya los conoces: NO llames a datos_disponibles salvo que falte una colección o campo; tipos: t=texto n=número f=fecha l=lógico):', ...L2);
+    }
   }
   if (mode === 'cliente') {
     L.push('MODO CLIENTE (público):',

@@ -116,6 +116,10 @@ async function universalSource(tenant: string): Promise<DataSource | null> {
   const creds = data.secret_enc ? JSON.parse(await decryptSecret(data.secret_enc, await encKey(), tenant)) : {};
   return new RestDocSource(recetaDe(data.config), creds);
 }
+// Memoria corta de colecciones ya leídas (entre mensajes de la misma empresa): preguntas de seguimiento sin volver a leer todo. Máx. 3 min.
+const CACHE_TTL_MS = 180_000, CACHE_MAX = 8;
+const colCache = new Map<string, { at: number; r: FetchResult }>();
+const limpiarCache = (tenant: string) => { for (const k of [...colCache.keys()]) if (k.startsWith(tenant + ':')) colCache.delete(k); };
 async function dataFor(tenant: string, isAdmin: boolean): Promise<DataCtx | null> {
   const source = await universalSource(tenant); if (!source) return null;
   const { data: rows } = await sb.from('source_catalog').select('collection, label, description, field_info, row_count').eq('tenant_id', tenant).eq('enabled', true).order('collection');
@@ -123,7 +127,14 @@ async function dataFor(tenant: string, isAdmin: boolean): Promise<DataCtx | null
   const cache = new Map<string, FetchResult>();
   return {
     source, catalog,
-    load: async (c) => { const hit = cache.get(c); if (hit) return hit; const r = await source.fetch(c); cache.set(c, r); return r; },
+    load: async (c) => {
+      const hit = cache.get(c); if (hit) return hit;
+      const k = `${tenant}:${c}`; const m = colCache.get(k);
+      if (m && Date.now() - m.at < CACHE_TTL_MS) { cache.set(c, m.r); return m.r; }
+      const r = await source.fetch(c); cache.set(c, r); colCache.set(k, { at: Date.now(), r });
+      while (colCache.size > CACHE_MAX) colCache.delete(colCache.keys().next().value as string);
+      return r;
+    },
     annotate: isAdmin ? async (c, d) => { await sb.from('source_catalog').update({ ...(d.descripcion !== undefined ? { description: d.descripcion } : {}), ...(d.etiqueta !== undefined ? { label: d.etiqueta } : {}) }).eq('tenant_id', tenant).eq('collection', c); } : null,
   };
 }
@@ -205,7 +216,7 @@ async function converse(a: Turn) {
     try {
       const r = await runAgent({
         llm: new AnthropicClient(ownKey ?? env('ANTHROPIC_API_KEY'), model),
-        system: buildSystemPrompt(mode, settings, today, { universal: !!dataCtx }), history, userText: text, tools: toolsForMode(mode, flags).filter((t) => (dataCtx ? t.needs !== 'erp' : t.needs !== 'data')), ctx,
+        system: buildSystemPrompt(mode, settings, today, { universal: !!dataCtx, catalog: dataCtx?.catalog }), history, userText: text, tools: toolsForMode(mode, flags).filter((t) => (dataCtx ? t.needs !== 'erp' : t.needs !== 'data')), ctx,
       });
       reply = r.text || 'No tengo una respuesta para eso.'; traces = r.traces; usageRec = r.usage;
     } catch (e) {
@@ -423,7 +434,7 @@ async function route(req: Request, origin: string | null) {
       }
       const { error } = await sb.from('erp_sources').upsert({ tenant_id: tenant, type, config, secret_enc, status: 'sin_probar', last_error: null, last_checked_at: null, updated_at: new Date().toISOString() });
       if (error) throw new HttpError(500, 'No se pudo guardar');
-      await audit(tenant, user, 'source_saved', { type });
+      limpiarCache(tenant); await audit(tenant, user, 'source_saved', { type });
       if (cur?.type === 'agente_local' && type !== 'agente_local') { await sb.from('ingest_rows').delete().eq('tenant_id', tenant); await sb.from('ingest_meta').delete().eq('tenant_id', tenant); await sb.from('ingest_tokens').delete().eq('tenant_id', tenant); }
       if (type === 'agente_local') {
         const { data: tk } = await sb.from('ingest_tokens').select('hint').eq('tenant_id', tenant).maybeSingle();
@@ -598,6 +609,7 @@ async function route(req: Request, origin: string | null) {
         const { error } = await sb.from('ingest_rows').insert(lote.filas.slice(i, i + 500).map((data) => ({ tenant_id: tenant, collection: lote.coleccion, data })));
         if (error) throw new HttpError(500, 'No se pudieron guardar las filas');
       }
+      limpiarCache(tenant);
       await sb.from('ingest_meta').update({ row_count: have + lote.filas.length, ...(lote.ultima ? { complete: true, truncated: lote.truncado, pushed_at: new Date().toISOString() } : {}) }).eq('tenant_id', tenant).eq('collection', lote.coleccion);
       return { ok: true };
     }

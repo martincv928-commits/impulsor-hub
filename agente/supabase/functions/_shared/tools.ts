@@ -90,7 +90,7 @@ const CONSULTA_SCHEMA = {
     metricas: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: METRICAS }, campo: { type: 'string' }, alias: { type: 'string' } }, required: ['op'] } },
     columnas: { type: 'array', items: { type: 'string' }, description: 'Columnas a mostrar cuando no se agrupa.' },
     ordenar: { type: 'array', items: { type: 'object', properties: { campo: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } }, required: ['campo'] } },
-    limite: { type: 'integer', description: 'Filas a devolver (1-500; por defecto 50).' },
+    limite: { type: 'integer', description: 'Filas a devolver (1-500; por defecto 15; pide más sólo si hace falta).' },
   },
   required: ['coleccion'],
 };

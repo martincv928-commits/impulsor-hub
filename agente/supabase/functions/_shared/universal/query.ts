@@ -19,7 +19,7 @@ export interface Resultado {
   /** Filas con valor no numérico que se ignoraron en sumas/promedios (para avisarlo). */
   ignoradas: number; notas: string[];
 }
-export const MAX_FILAS_SALIDA = 500, DEFAULT_FILAS = 50;
+export const MAX_FILAS_SALIDA = 500, DEFAULT_FILAS = 15;
 
 export class QueryError extends Error {}
 
